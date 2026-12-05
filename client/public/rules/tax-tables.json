@@ -1,0 +1,133 @@
+{
+  "schemaVersion": 1,
+  "rulesVersion": "2026.1",
+  "taxYear": 2026,
+  "updatedAt": "2026-12-05",
+  "releaseNotes": "2026 U.S. Federal progressive brackets, Standard Deductions, Social Security wage cap ($176,100), Additional Medicare (0.9%), NIIT (3.8%), all 50 States + DC income & state payroll/PFML rates, and common local/city tax presets.",
+  "federal": {
+    "standardDeduction": {
+      "single": 15000,
+      "married_joint": 30000,
+      "head_of_household": 22500
+    },
+    "saltCap": 10000,
+    "brackets": {
+      "single": [
+        [11925, 0.10],
+        [48475, 0.12],
+        [103350, 0.22],
+        [197300, 0.24],
+        [250525, 0.32],
+        [626350, 0.35],
+        [null, 0.37]
+      ],
+      "married_joint": [
+        [23850, 0.10],
+        [96950, 0.12],
+        [206700, 0.22],
+        [394600, 0.24],
+        [501050, 0.32],
+        [751600, 0.35],
+        [null, 0.37]
+      ],
+      "head_of_household": [
+        [17000, 0.10],
+        [64850, 0.12],
+        [103350, 0.22],
+        [197300, 0.24],
+        [250500, 0.32],
+        [626350, 0.35],
+        [null, 0.37]
+      ]
+    },
+    "ltcgThresholds": {
+      "single": { "zeroMax": 48350, "fifteenMax": 533400 },
+      "married_joint": { "zeroMax": 96700, "fifteenMax": 600050 },
+      "head_of_household": { "zeroMax": 64750, "fifteenMax": 566700 }
+    }
+  },
+  "payroll": {
+    "socialSecurityRate": 0.062,
+    "socialSecurityWageCap": 176100,
+    "medicareRate": 0.0145,
+    "seNetEarningsFactor": 0.9235,
+    "seSocialSecurityRate": 0.124,
+    "seMedicareRate": 0.029,
+    "additionalMedicareRate": 0.009,
+    "additionalMedicareThreshold": {
+      "single": 200000,
+      "married_joint": 250000,
+      "head_of_household": 200000
+    },
+    "niitRate": 0.038,
+    "niitThreshold": {
+      "single": 200000,
+      "married_joint": 250000,
+      "head_of_household": 200000
+    }
+  },
+  "localPresets": [
+    { "id": "none", "label": "None (0%)", "ratePct": 0 },
+    { "id": "nyc", "label": "New York City (~3.88%)", "ratePct": 3.88 },
+    { "id": "philly", "label": "Philadelphia Resident (3.75%)", "ratePct": 3.75 },
+    { "id": "md_county", "label": "Maryland County Local (~3.20%)", "ratePct": 3.2 },
+    { "id": "detroit", "label": "Detroit Resident (2.40%)", "ratePct": 2.4 },
+    { "id": "oh_city", "label": "Ohio Municipal / RITA (~2.00–2.50%)", "ratePct": 2.25 },
+    { "id": "in_county", "label": "Indiana County Local (~1.50%)", "ratePct": 1.5 },
+    { "id": "pa_eit", "label": "Pennsylvania Local EIT (~1.00%)", "ratePct": 1.0 },
+    { "id": "ky_local", "label": "Kentucky Occupational / Local (~1.75%)", "ratePct": 1.75 }
+  ],
+  "states": {
+    "AL": { "name": "Alabama", "type": "progressive", "estRatePct": 4.5, "topRatePct": 5.0, "payrollTaxPct": 0, "payrollLabel": null, "note": "Progressive up to 5.0%; some cities levy occupational tax." },
+    "AK": { "name": "Alaska", "type": "none", "estRatePct": 0, "topRatePct": 0, "payrollTaxPct": 0, "payrollLabel": null, "note": "No state personal income tax." },
+    "AZ": { "name": "Arizona", "type": "flat", "estRatePct": 2.5, "topRatePct": 2.5, "payrollTaxPct": 0, "payrollLabel": null, "note": "Flat 2.5% state income tax." },
+    "AR": { "name": "Arkansas", "type": "progressive", "estRatePct": 3.5, "topRatePct": 3.9, "payrollTaxPct": 0, "payrollLabel": null, "note": "Progressive up to 3.9%." },
+    "CA": { "name": "California", "type": "progressive", "estRatePct": 6.0, "topRatePct": 13.3, "payrollTaxPct": 1.2, "payrollLabel": "CA SDI (1.2%)", "note": "Progressive (1%–13.3%) + mandatory CA SDI employee payroll tax (1.2%, no wage cap)." },
+    "CO": { "name": "Colorado", "type": "flat", "estRatePct": 4.4, "topRatePct": 4.4, "payrollTaxPct": 0.45, "payrollLabel": "CO FAMLI (0.45%)", "note": "Flat 4.4% state income tax + CO FAMLI employee payroll tax (0.45%)." },
+    "CT": { "name": "Connecticut", "type": "progressive", "estRatePct": 5.0, "topRatePct": 6.99, "payrollTaxPct": 0.5, "payrollLabel": "CT Paid Leave (0.5%)", "note": "Progressive (2%–6.99%) + CT Paid Leave (0.5%)." },
+    "DE": { "name": "Delaware", "type": "progressive", "estRatePct": 5.2, "topRatePct": 6.6, "payrollTaxPct": 0.4, "payrollLabel": "DE Paid Leave (0.4%)", "note": "Progressive up to 6.6% + DE Paid Leave; Wilmington has 1.25% local tax." },
+    "DC": { "name": "District of Columbia", "type": "progressive", "estRatePct": 6.5, "topRatePct": 10.75, "payrollTaxPct": 0, "payrollLabel": null, "note": "Progressive (4%–10.75%)." },
+    "FL": { "name": "Florida", "type": "none", "estRatePct": 0, "topRatePct": 0, "payrollTaxPct": 0, "payrollLabel": null, "note": "No state personal income tax." },
+    "GA": { "name": "Georgia", "type": "flat", "estRatePct": 5.39, "topRatePct": 5.39, "payrollTaxPct": 0, "payrollLabel": null, "note": "Flat 5.39% state income tax." },
+    "HI": { "name": "Hawaii", "type": "progressive", "estRatePct": 6.5, "topRatePct": 11.0, "payrollTaxPct": 0.5, "payrollLabel": "HI TDI (~0.5%)", "note": "Progressive (1.4%–11.0%) + employee TDI withholding." },
+    "ID": { "name": "Idaho", "type": "flat", "estRatePct": 5.695, "topRatePct": 5.695, "payrollTaxPct": 0, "payrollLabel": null, "note": "Flat 5.695% state income tax." },
+    "IL": { "name": "Illinois", "type": "flat", "estRatePct": 4.95, "topRatePct": 4.95, "payrollTaxPct": 0, "payrollLabel": null, "note": "Flat 4.95% state income tax." },
+    "IN": { "name": "Indiana", "type": "flat", "estRatePct": 3.0, "topRatePct": 3.0, "payrollTaxPct": 0, "payrollLabel": null, "note": "Flat 3.0% state income tax + county local income tax (~1%–2.9%)." },
+    "IA": { "name": "Iowa", "type": "flat", "estRatePct": 3.8, "topRatePct": 3.8, "payrollTaxPct": 0, "payrollLabel": null, "note": "Flat 3.8% state income tax." },
+    "KS": { "name": "Kansas", "type": "progressive", "estRatePct": 5.2, "topRatePct": 5.58, "payrollTaxPct": 0, "payrollLabel": null, "note": "Progressive (5.2%–5.58%)." },
+    "KY": { "name": "Kentucky", "type": "flat", "estRatePct": 4.0, "topRatePct": 4.0, "payrollTaxPct": 0, "payrollLabel": null, "note": "Flat 4.0% state income tax; many cities/counties have local occupational taxes." },
+    "LA": { "name": "Louisiana", "type": "flat", "estRatePct": 3.0, "topRatePct": 3.0, "payrollTaxPct": 0, "payrollLabel": null, "note": "Flat 3.0% state income tax." },
+    "ME": { "name": "Maine", "type": "progressive", "estRatePct": 6.0, "topRatePct": 7.15, "payrollTaxPct": 0.5, "payrollLabel": "ME Paid Leave (0.5%)", "note": "Progressive (5.8%–7.15%) + ME Paid Family Leave (0.5%)." },
+    "MD": { "name": "Maryland", "type": "progressive", "estRatePct": 4.75, "topRatePct": 5.75, "payrollTaxPct": 0, "payrollLabel": null, "note": "Progressive (2%–5.75%) + mandatory county local tax (2.25%–3.20%)." },
+    "MA": { "name": "Massachusetts", "type": "flat", "estRatePct": 5.0, "topRatePct": 9.0, "payrollTaxPct": 0.46, "payrollLabel": "MA PFML (0.46%)", "note": "5.0% flat (+4% surtax over $1M) + MA PFML employee payroll tax (0.46%)." },
+    "MI": { "name": "Michigan", "type": "flat", "estRatePct": 4.25, "topRatePct": 4.25, "payrollTaxPct": 0, "payrollLabel": null, "note": "Flat 4.25% state tax; Detroit & ~23 cities charge local city income tax." },
+    "MN": { "name": "Minnesota", "type": "progressive", "estRatePct": 6.5, "topRatePct": 9.85, "payrollTaxPct": 0.44, "payrollLabel": "MN Paid Leave (0.44%)", "note": "Progressive (5.35%–9.85%) + MN Paid Leave." },
+    "MS": { "name": "Mississippi", "type": "flat", "estRatePct": 4.4, "topRatePct": 4.4, "payrollTaxPct": 0, "payrollLabel": null, "note": "Flat 4.4% above $10,000 taxable income." },
+    "MO": { "name": "Missouri", "type": "progressive", "estRatePct": 4.5, "topRatePct": 4.7, "payrollTaxPct": 0, "payrollLabel": null, "note": "Progressive up to 4.7%; Kansas City & St. Louis have 1.0% earnings tax." },
+    "MT": { "name": "Montana", "type": "progressive", "estRatePct": 5.2, "topRatePct": 5.9, "payrollTaxPct": 0, "payrollLabel": null, "note": "Progressive (4.7%–5.9%)." },
+    "NE": { "name": "Nebraska", "type": "progressive", "estRatePct": 4.8, "topRatePct": 5.2, "payrollTaxPct": 0, "payrollLabel": null, "note": "Progressive up to 5.2%." },
+    "NV": { "name": "Nevada", "type": "none", "estRatePct": 0, "topRatePct": 0, "payrollTaxPct": 0, "payrollLabel": null, "note": "No state personal income tax." },
+    "NH": { "name": "New Hampshire", "type": "none", "estRatePct": 0, "topRatePct": 0, "payrollTaxPct": 0, "payrollLabel": null, "note": "No state personal income tax." },
+    "NJ": { "name": "New Jersey", "type": "progressive", "estRatePct": 5.2, "topRatePct": 10.75, "payrollTaxPct": 0.33, "payrollLabel": "NJ FLI/SDI (~0.33%)", "note": "Progressive (1.4%–10.75%) + NJ FLI/SDI payroll withholding." },
+    "NM": { "name": "New Mexico", "type": "progressive", "estRatePct": 4.7, "topRatePct": 5.9, "payrollTaxPct": 0, "payrollLabel": null, "note": "Progressive (1.7%–5.9%)." },
+    "NY": { "name": "New York", "type": "progressive", "estRatePct": 5.85, "topRatePct": 10.9, "payrollTaxPct": 0.39, "payrollLabel": "NY PFL (0.39%)", "note": "Progressive (4%–10.9%) + NY PFL; NYC/Yonkers residents also pay city income tax." },
+    "NC": { "name": "North Carolina", "type": "flat", "estRatePct": 4.25, "topRatePct": 4.25, "payrollTaxPct": 0, "payrollLabel": null, "note": "Flat 4.25% state income tax." },
+    "ND": { "name": "North Dakota", "type": "progressive", "estRatePct": 1.95, "topRatePct": 2.5, "payrollTaxPct": 0, "payrollLabel": null, "note": "Low progressive rates (0%–2.5%)." },
+    "OH": { "name": "Ohio", "type": "progressive", "estRatePct": 2.75, "topRatePct": 3.5, "payrollTaxPct": 0, "payrollLabel": null, "note": "Progressive (0%–3.5%); most Ohio cities charge 1.0%–3.0% municipal income tax." },
+    "OK": { "name": "Oklahoma", "type": "progressive", "estRatePct": 4.5, "topRatePct": 4.75, "payrollTaxPct": 0, "payrollLabel": null, "note": "Progressive up to 4.75%." },
+    "OR": { "name": "Oregon", "type": "progressive", "estRatePct": 8.0, "topRatePct": 9.9, "payrollTaxPct": 0.6, "payrollLabel": "OR Paid Leave (0.6%)", "note": "Progressive (4.75%–9.9%) + OR Paid Leave (0.6%); Portland metro has local taxes for high earners." },
+    "PA": { "name": "Pennsylvania", "type": "flat", "estRatePct": 3.07, "topRatePct": 3.07, "payrollTaxPct": 0.07, "payrollLabel": "PA SUI (0.07%)", "note": "Flat 3.07% state tax + local EIT (typically 1.0%, or 3.75% in Philadelphia)." },
+    "RI": { "name": "Rhode Island", "type": "progressive", "estRatePct": 4.75, "topRatePct": 5.99, "payrollTaxPct": 1.3, "payrollLabel": "RI TDI/TCI (1.3%)", "note": "Progressive (3.75%–5.99%) + RI TDI/TCI employee payroll tax (1.3%)." },
+    "SC": { "name": "South Carolina", "type": "progressive", "estRatePct": 5.4, "topRatePct": 6.2, "payrollTaxPct": 0, "payrollLabel": null, "note": "Progressive up to 6.2%." },
+    "SD": { "name": "South Dakota", "type": "none", "estRatePct": 0, "topRatePct": 0, "payrollTaxPct": 0, "payrollLabel": null, "note": "No state personal income tax." },
+    "TN": { "name": "Tennessee", "type": "none", "estRatePct": 0, "topRatePct": 0, "payrollTaxPct": 0, "payrollLabel": null, "note": "No state personal income tax." },
+    "TX": { "name": "Texas", "type": "none", "estRatePct": 0, "topRatePct": 0, "payrollTaxPct": 0, "payrollLabel": null, "note": "No state personal income tax." },
+    "UT": { "name": "Utah", "type": "flat", "estRatePct": 4.55, "topRatePct": 4.55, "payrollTaxPct": 0, "payrollLabel": null, "note": "Flat 4.55% state income tax." },
+    "VT": { "name": "Vermont", "type": "progressive", "estRatePct": 5.8, "topRatePct": 8.75, "payrollTaxPct": 0.11, "payrollLabel": "VT Child Care (0.11%)", "note": "Progressive (3.35%–8.75%) + VT Child Care Contribution." },
+    "VA": { "name": "Virginia", "type": "progressive", "estRatePct": 5.25, "topRatePct": 5.75, "payrollTaxPct": 0, "payrollLabel": null, "note": "Progressive (2%–5.75%)." },
+    "WA": { "name": "Washington", "type": "none", "estRatePct": 0, "topRatePct": 0, "payrollTaxPct": 1.39, "payrollLabel": "WA PFML + WA Cares (1.39%)", "note": "No state wage income tax, but mandatory WA PFML + WA Cares payroll taxes (1.39%) & 7% LTCG above $270k." },
+    "WV": { "name": "West Virginia", "type": "progressive", "estRatePct": 4.5, "topRatePct": 4.82, "payrollTaxPct": 0, "payrollLabel": null, "note": "Progressive (2.22%–4.82%)." },
+    "WI": { "name": "Wisconsin", "type": "progressive", "estRatePct": 5.1, "topRatePct": 7.65, "payrollTaxPct": 0, "payrollLabel": null, "note": "Progressive (3.5%–7.65%)." },
+    "WY": { "name": "Wyoming", "type": "none", "estRatePct": 0, "topRatePct": 0, "payrollTaxPct": 0, "payrollLabel": null, "note": "No state personal income tax." }
+  }
+}

@@ -1,0 +1,1184 @@
+import {
+  changeBrowserPassphrase,
+  decryptJsonWithActiveKey,
+  encryptJsonWithActiveKey,
+  getActiveSession,
+  getBrowserAuthStatus,
+  getDb,
+  getMeta,
+  lockBrowserVault,
+  logAudit,
+  persistActiveVault,
+  setBrowserAutoLockMinutes,
+  setMeta,
+  setupBrowserVault,
+  unlockBrowserVault,
+} from './browserVault';
+import { preloadBrowserTaxTables } from './browserTaxLoader';
+import { seedDemoData } from '../../../server/db/seed';
+import { computeDebtAnalytics, computeInsights, computeNetWorthSummary } from '../../../server/engines/insights';
+import {
+  buildTaxCsv,
+  computeAffordabilityAnalysis,
+  computeBillReminders,
+  computeBudgetsAndFunds,
+  computeCreditScoreHub,
+  computePromoAlerts,
+  computeRecurringSubscriptions,
+  computeRewardsOptimization,
+  computeStatementCycles,
+  computeTaxReport,
+  detectPriceCreep,
+  loadTaxTables,
+  saveTaxSettings,
+  saveUpdatedTaxTables,
+  toggleBillReminderPaid,
+} from '../../../server/engines/advanced';
+import {
+  computeCycleAnalytics,
+  computeTransferAndPlanAdvisor,
+  saveCycleTargets,
+} from '../../../server/engines/cyclesAndPlans';
+import {
+  compositeFuzzyScore,
+  findPotentialDuplicates,
+  findStoreMergeSuggestions,
+  normalizeMerchantName,
+  type MerchantAlias,
+} from '../../../server/engines/fuzzy';
+import {
+  parseAmazonContent,
+  reconcileAmazonTransactions,
+  saveAmazonOrders,
+} from '../../../server/engines/amazon';
+import { importStatementTransactions } from '../../../server/connectors/statement';
+
+function uuid(): string {
+  return typeof crypto?.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 12)}`;
+}
+
+interface EnrichedTxRow {
+  id: string;
+  account_id: string;
+  date: string;
+  amount: number;
+  direction: 'debit' | 'credit';
+  raw_name: string;
+  merchant_name: string;
+  store_name: string;
+  category: string;
+  pending: number;
+  notes: string | null;
+  is_amazon: number;
+  is_isolated: number;
+  plan_label: string | null;
+  plan_total_months: number | null;
+  plan_current_month: number | null;
+  plan_apr: number | null;
+  plan_promo_end: string | null;
+  sinking_fund_id: string | null;
+  tax_tag: string | null;
+  is_ungrouped: number;
+  previous_store_name: string | null;
+  plan_intent: string | null;
+  account_name: string;
+  account_mask: string | null;
+  account_institution: string;
+  account_type: string;
+  account_color: string;
+  matched_order_id: string | null;
+  match_confidence: number | null;
+  match_type: string | null;
+  amazon_items: Array<{
+    id: string;
+    order_id: string;
+    asin: string | null;
+    title: string;
+    category: string;
+    quantity: number;
+    unit_price: number;
+    item_total: number;
+    product_url: string | null;
+  }>;
+}
+
+function getAllEnrichedTransactions(): EnrichedTxRow[] {
+  const db = getDb();
+  const rows = db
+    .prepare(`
+      SELECT
+        t.*,
+        a.name as account_name,
+        a.mask as account_mask,
+        a.institution as account_institution,
+        a.type as account_type,
+        a.color as account_color,
+        m.order_id as matched_order_id,
+        m.confidence as match_confidence,
+        m.match_type as match_type
+      FROM transactions t
+      JOIN accounts a ON a.id = t.account_id
+      LEFT JOIN amazon_matches m ON m.transaction_id = t.id
+      ORDER BY t.date DESC, t.created_at DESC
+    `)
+    .all() as unknown as Array<Omit<EnrichedTxRow, 'amazon_items'>>;
+
+  const items = db.prepare('SELECT * FROM amazon_items').all() as unknown as EnrichedTxRow['amazon_items'];
+  const itemsByOrder = new Map<string, EnrichedTxRow['amazon_items']>();
+  for (const it of items) {
+    const arr = itemsByOrder.get(it.order_id) || [];
+    arr.push(it);
+    itemsByOrder.set(it.order_id, arr);
+  }
+
+  return rows.map((r) => ({
+    ...r,
+    amazon_items: r.matched_order_id ? itemsByOrder.get(r.matched_order_id) || [] : [],
+  }));
+}
+
+function resolveOrCreateOffBankAccount(
+  rawId: string,
+  customName?: string,
+  customType?: string
+): string {
+  const db = getDb();
+  const PRESETS: Record<
+    string,
+    { id: string; name: string; inst: string; type: string; subtype: string; color: string; isLiab: number }
+  > = {
+    __cash__: { id: 'acct-cash-wallet', name: 'Cash on Hand', inst: 'Physical Cash', type: 'cash', subtype: 'cash', color: '#10b981', isLiab: 0 },
+    __paypal__: { id: 'acct-paypal', name: 'PayPal', inst: 'PayPal', type: 'depository', subtype: 'p2p', color: '#3b82f6', isLiab: 0 },
+    __venmo__: { id: 'acct-venmo', name: 'Venmo', inst: 'Venmo', type: 'depository', subtype: 'p2p', color: '#06b6d4', isLiab: 0 },
+    __cashapp__: { id: 'acct-cashapp', name: 'Cash App', inst: 'Cash App', type: 'depository', subtype: 'p2p', color: '#22c55e', isLiab: 0 },
+    __applecash__: { id: 'acct-applecash', name: 'Apple Cash', inst: 'Apple Cash', type: 'depository', subtype: 'p2p', color: '#94a3b8', isLiab: 0 },
+    __affirm__: { id: 'acct-affirm', name: 'Affirm (BNPL)', inst: 'Affirm', type: 'loan', subtype: 'bnpl', color: '#6366f1', isLiab: 1 },
+    __klarna__: { id: 'acct-klarna', name: 'Klarna / Afterpay', inst: 'BNPL Service', type: 'loan', subtype: 'bnpl', color: '#ec4899', isLiab: 1 },
+    __giftcard__: { id: 'acct-giftcard', name: 'Gift Cards & Store Credit', inst: 'Store Credit', type: 'other_asset', subtype: 'gift_card', color: '#f59e0b', isLiab: 0 },
+  };
+
+  const preset = PRESETS[rawId];
+  if (preset) {
+    const existing = db.prepare('SELECT id FROM accounts WHERE id = ?').get(preset.id);
+    if (!existing) {
+      const now = new Date().toISOString();
+      db.prepare(`
+        INSERT INTO accounts (id, provider, institution, name, mask, type, subtype, color, balance, currency, is_liability, last_synced, created_at)
+        VALUES (?, 'manual', ?, ?, NULL, ?, ?, ?, 0, 'USD', ?, ?, ?)
+      `).run(preset.id, preset.inst, preset.name, preset.type, preset.subtype, preset.color, preset.isLiab, now, now);
+    }
+    return preset.id;
+  }
+
+  if (rawId === '__custom__') {
+    const nm = (customName || 'Custom Misc Source').trim();
+    const existingByName = db
+      .prepare('SELECT id FROM accounts WHERE lower(name) = lower(?)')
+      .get(nm) as { id: string } | undefined;
+    if (existingByName) return existingByName.id;
+    const id = `acct-${uuid().slice(0, 10)}`;
+    const t = customType || 'other_asset';
+    const isLiab = t === 'credit' || t === 'loan' ? 1 : 0;
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO accounts (id, provider, institution, name, mask, type, subtype, color, balance, currency, is_liability, last_synced, created_at)
+      VALUES (?, 'manual', 'External Service', ?, NULL, ?, 'misc', '#a855f7', 0, 'USD', ?, ?, ?)
+    `).run(id, nm, t, isLiab, now, now);
+    return id;
+  }
+
+  return rawId;
+}
+
+function buildEncryptedBackupPayload() {
+  const db = getDb();
+  return {
+    app: 'Liquid Money',
+    exportedAt: new Date().toISOString(),
+    accounts: db.prepare('SELECT * FROM accounts').all(),
+    transactions: db.prepare('SELECT * FROM transactions').all(),
+    merchantAliases: db.prepare('SELECT * FROM merchant_aliases').all(),
+    amazonOrders: db.prepare('SELECT * FROM amazon_orders').all(),
+    amazonItems: db.prepare('SELECT * FROM amazon_items').all(),
+    amazonMatches: db.prepare('SELECT * FROM amazon_matches').all(),
+    budgets: db.prepare('SELECT * FROM budgets').all(),
+    sinkingFunds: db.prepare('SELECT * FROM sinking_funds').all(),
+    recurringOverrides: db.prepare('SELECT * FROM recurring_overrides').all(),
+    creditScores: db.prepare('SELECT * FROM credit_scores').all(),
+    spendingCycles: db.prepare('SELECT * FROM spending_cycles').all(),
+    billReminders: db.prepare('SELECT * FROM bill_reminders').all(),
+    netWorthSnapshots: db.prepare('SELECT * FROM net_worth_snapshots').all(),
+  };
+}
+
+export async function generateBrowserTaxCsv(tagFilter?: string): Promise<string> {
+  return buildTaxCsv(tagFilter);
+}
+
+export async function generateBrowserEncryptedBackupString(): Promise<string> {
+  const payload = buildEncryptedBackupPayload();
+  const envelope = await encryptJsonWithActiveKey(payload);
+  return JSON.stringify(
+    {
+      format: 'liquid-money-encrypted-backup-v1',
+      cipher: 'AES-256-GCM',
+      exportedAt: new Date().toISOString(),
+      envelope,
+    },
+    null,
+    2
+  );
+}
+
+export async function localApiDispatch<T>(rawPath: string, options: RequestInit = {}): Promise<T> {
+  const method = (options.method || 'GET').toUpperCase();
+  const urlObj = new URL(rawPath, 'https://local.liquidmoney');
+  const pathname = urlObj.pathname;
+  const q = urlObj.searchParams;
+  const body: Record<string, unknown> =
+    typeof options.body === 'string' && options.body.trim()
+      ? (JSON.parse(options.body) as Record<string, unknown>)
+      : {};
+
+  // ---------- AUTH ROUTES (PUBLIC) ----------
+  if (method === 'GET' && pathname === '/auth/status') {
+    return (await getBrowserAuthStatus()) as T;
+  }
+
+  if (method === 'POST' && pathname === '/auth/setup') {
+    const res = await setupBrowserVault({
+      username: String(body.username || 'personal'),
+      displayName: body.displayName ? String(body.displayName) : undefined,
+      passphrase: String(body.passphrase || ''),
+      onAfterInit: () => {
+        if (body.loadDemo !== false) {
+          seedDemoData(false);
+        }
+      },
+    });
+    return { ok: true, ...res } as T;
+  }
+
+  if (method === 'POST' && pathname === '/auth/unlock') {
+    const res = await unlockBrowserVault(String(body.username || ''), String(body.passphrase || ''));
+    return { ok: true, ...res } as T;
+  }
+
+  if (method === 'POST' && pathname === '/auth/passkey-unlock') {
+    throw new Error('Biometric passkeys require an HTTPS server; use your passphrase on this offline PWA.');
+  }
+
+  if (method === 'POST' && pathname === '/auth/lock') {
+    lockBrowserVault();
+    return { ok: true } as T;
+  }
+
+  // ---------- REQUIRE UNLOCKED VAULT BELOW ----------
+  const session = getActiveSession();
+  if (!session) {
+    const err = new Error('Vault is locked. Please unlock with your passphrase.') as Error & { locked?: boolean };
+    err.locked = true;
+    throw err;
+  }
+
+  const db = getDb();
+
+  const finalize = async <R>(result: R): Promise<R> => {
+    await persistActiveVault(false);
+    return result;
+  };
+
+  // ---------- SECURITY & BACKUPS ----------
+  if (method === 'GET' && pathname === '/security') {
+    const st = await getBrowserAuthStatus();
+    const auditLog = db.prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT 40').all();
+    const secrets = db.prepare('SELECT id, provider, label, created_at, updated_at FROM vault_secrets').all();
+    const passkeys = db.prepare('SELECT id, label, created_at FROM passkeys').all();
+    return {
+      ...st.security,
+      currentUser: st.currentUser,
+      vaultCount: st.vaultCount,
+      autoSyncEnabled: false,
+      autoSyncIntervalMinutes: 60,
+      lastAutoSyncAt: null,
+      secrets,
+      passkeys,
+      auditLog,
+    } as T;
+  }
+
+  if (method === 'POST' && pathname === '/security/change-passphrase') {
+    await changeBrowserPassphrase(String(body.currentPassphrase || ''), String(body.newPassphrase || ''));
+    return { ok: true } as T;
+  }
+
+  if (method === 'POST' && pathname === '/security/auto-lock') {
+    setBrowserAutoLockMinutes(Number(body.minutes || 30));
+    return finalize({ ok: true }) as Promise<T>;
+  }
+
+  if (method === 'POST' && pathname === '/security/sync-settings') {
+    return finalize({ ok: true }) as Promise<T>;
+  }
+
+  if (method === 'POST' && pathname === '/security/run-scheduled') {
+    return finalize({ ok: true, snapshotTaken: false, syncedAccounts: 0 }) as Promise<T>;
+  }
+
+  if (method === 'GET' && pathname === '/security/export') {
+    return buildEncryptedBackupPayload() as T;
+  }
+
+  if (method === 'GET' && pathname === '/security/export-encrypted') {
+    const str = await generateBrowserEncryptedBackupString();
+    return JSON.parse(str) as T;
+  }
+
+  if (method === 'POST' && pathname === '/security/restore-encrypted') {
+    const rawCandidate =
+      typeof body.backup === 'string'
+        ? (JSON.parse(body.backup) as { envelope?: string })
+        : ((body.backup || body) as { envelope?: string });
+    if (!rawCandidate.envelope) throw new Error('Invalid encrypted backup file.');
+    const restored = await decryptJsonWithActiveKey<Record<string, Array<Record<string, unknown>>>>(rawCandidate.envelope);
+    const now = new Date().toISOString();
+    db.exec('BEGIN');
+    try {
+      db.exec(`
+        DELETE FROM amazon_matches; DELETE FROM amazon_items; DELETE FROM amazon_orders;
+        DELETE FROM transactions; DELETE FROM accounts; DELETE FROM merchant_aliases;
+        DELETE FROM budgets; DELETE FROM sinking_funds; DELETE FROM recurring_overrides;
+        DELETE FROM credit_scores; DELETE FROM spending_cycles; DELETE FROM bill_reminders;
+        DELETE FROM net_worth_snapshots;
+      `);
+      const insAcct = db.prepare(`
+        INSERT INTO accounts (id, external_id, provider, institution, name, mask, type, subtype, color, balance, credit_limit, apr, min_payment, statement_day, due_day, rewards_json, currency, is_liability, last_synced, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const a of restored.accounts || []) {
+        insAcct.run(
+          a.id, a.external_id ?? null, a.provider || 'manual', a.institution || 'Manual', a.name, a.mask ?? null,
+          a.type || 'other_asset', a.subtype ?? null, a.color || '#6366f1', Number(a.balance || 0),
+          a.credit_limit ?? null, a.apr ?? null, a.min_payment ?? null, a.statement_day ?? null, a.due_day ?? null,
+          a.rewards_json ?? null, a.currency || 'USD', Number(a.is_liability || 0), a.last_synced ?? null, a.created_at || now
+        );
+      }
+      const insTx = db.prepare(`
+        INSERT INTO transactions (id, account_id, external_id, date, amount, direction, raw_name, merchant_name, store_name, category, pending, notes, is_amazon, is_isolated, plan_label, plan_total_months, plan_current_month, plan_apr, plan_promo_end, sinking_fund_id, tax_tag, is_ungrouped, previous_store_name, plan_intent, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const t of restored.transactions || []) {
+        insTx.run(
+          t.id, t.account_id, t.external_id ?? null, t.date, Number(t.amount || 0), t.direction || 'debit',
+          t.raw_name || t.store_name || '', t.merchant_name || t.store_name || '', t.store_name || '',
+          t.category || 'Uncategorized', Number(t.pending || 0), t.notes ?? null, Number(t.is_amazon || 0),
+          Number(t.is_isolated || 0), t.plan_label ?? null, t.plan_total_months ?? null, t.plan_current_month ?? null,
+          t.plan_apr ?? null, t.plan_promo_end ?? null, t.sinking_fund_id ?? null, t.tax_tag ?? null,
+          Number(t.is_ungrouped || 0), t.previous_store_name ?? null, t.plan_intent ?? null, t.created_at || now
+        );
+      }
+      const insBgt = db.prepare('INSERT INTO budgets (id, category, monthly_limit, updated_at) VALUES (?, ?, ?, ?)');
+      for (const b of restored.budgets || []) {
+        insBgt.run(b.id, b.category, Number(b.monthly_limit || 0), b.updated_at || now);
+      }
+      const insSf = db.prepare('INSERT INTO sinking_funds (id, name, target_amount, current_saved, monthly_contribution, target_date, color, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+      for (const sf of restored.sinkingFunds || []) {
+        insSf.run(sf.id, sf.name, Number(sf.target_amount || 0), Number(sf.current_saved || 0), Number(sf.monthly_contribution || 0), sf.target_date ?? null, sf.color || '#a855f7', sf.notes ?? null, sf.created_at || now);
+      }
+      const insSnap = db.prepare('INSERT INTO net_worth_snapshots (id, snapshot_date, total_assets, total_liabilities, net_worth, credit_card_debt, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
+      for (const s of restored.netWorthSnapshots || []) {
+        insSnap.run(s.id, s.snapshot_date, Number(s.total_assets || 0), Number(s.total_liabilities || 0), Number(s.net_worth || 0), Number(s.credit_card_debt || 0), s.created_at || now);
+      }
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+    logAudit('BACKUP_RESTORED', 'Restored encrypted on-device backup');
+    return finalize({
+      ok: true,
+      restored: {
+        accounts: (restored.accounts || []).length,
+        transactions: (restored.transactions || []).length,
+        orders: (restored.amazonOrders || []).length,
+      },
+    }) as Promise<T>;
+  }
+
+  // ---------- OVERVIEW & ANALYTICS ----------
+  if (method === 'GET' && pathname === '/overview') {
+    const includeIsolated = q.get('includeIsolated') === 'true';
+    const netWorth = computeNetWorthSummary();
+    const debt = computeDebtAnalytics(300);
+    const insights = computeInsights(includeIsolated);
+    const promoAlerts = computePromoAlerts();
+    const priceCreep = detectPriceCreep();
+    const rewards = computeRewardsOptimization();
+    const statementCycles = computeStatementCycles();
+    const cycleAnalytics = computeCycleAnalytics(includeIsolated);
+    const billReminders = computeBillReminders();
+    const demoCheck = (
+      db
+        .prepare(
+          "SELECT (SELECT COUNT(*) FROM accounts WHERE provider = 'demo') + (SELECT COUNT(*) FROM transactions WHERE id LIKE 'demo-tx-%') + (SELECT COUNT(*) FROM amazon_orders WHERE source = 'demo') as c"
+        )
+        .get() as { c: number }
+    ).c;
+    return finalize({
+      hasDemoData: demoCheck > 0,
+      netWorth,
+      debt,
+      insights,
+      promoAlerts,
+      priceCreep,
+      rewards,
+      statementCycles,
+      cycleAnalytics,
+      billReminders,
+    }) as Promise<T>;
+  }
+
+  if (method === 'GET' && pathname === '/debt') {
+    const extra = Math.max(0, Number(q.get('extra') ?? 300));
+    return computeDebtAnalytics(Number.isFinite(extra) ? extra : 300) as T;
+  }
+  if (method === 'GET' && pathname === '/rewards') return computeRewardsOptimization() as T;
+  if (method === 'GET' && pathname === '/statement-cycles') return { cycles: computeStatementCycles() } as T;
+  if (method === 'GET' && pathname === '/promo-alerts') return { alerts: computePromoAlerts() } as T;
+
+  // ---------- RECURRING & BILL REMINDERS ----------
+  if (method === 'GET' && pathname === '/recurring') return computeRecurringSubscriptions() as T;
+  if (method === 'POST' && pathname === '/recurring') {
+    const storeName = String(body.storeName || '').trim();
+    const amount = Math.abs(Number(body.amount || 0));
+    if (!storeName || amount <= 0) throw new Error('Subscription name and positive amount are required.');
+    db.prepare(`
+      INSERT INTO recurring_overrides (store_name, status, cadence, custom_amount, billing_day, account_id, category, notes, updated_at)
+      VALUES (?, 'manual', ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(store_name) DO UPDATE SET
+        status = 'manual', cadence = excluded.cadence, custom_amount = excluded.custom_amount,
+        billing_day = excluded.billing_day, account_id = excluded.account_id, category = excluded.category,
+        notes = excluded.notes, updated_at = excluded.updated_at
+    `).run(
+      storeName,
+      String(body.cadence || 'monthly'),
+      Number(amount.toFixed(2)),
+      body.billingDay ? Number(body.billingDay) : 1,
+      body.accountId ? String(body.accountId) : null,
+      String(body.category || 'Subscriptions'),
+      body.notes ? String(body.notes) : null,
+      new Date().toISOString()
+    );
+    return finalize({ ok: true }) as Promise<T>;
+  }
+  if (method === 'POST' && pathname === '/recurring/status') {
+    const storeName = String(body.storeName || '').trim();
+    const status = body.status === 'active' ? 'active' : 'dismissed';
+    if (status === 'active') {
+      db.prepare("DELETE FROM recurring_overrides WHERE store_name = ? AND status = 'dismissed'").run(storeName);
+    } else {
+      db.prepare(`
+        INSERT INTO recurring_overrides (store_name, status, updated_at)
+        VALUES (?, 'dismissed', ?)
+        ON CONFLICT(store_name) DO UPDATE SET status = 'dismissed', updated_at = excluded.updated_at
+      `).run(storeName, new Date().toISOString());
+    }
+    return finalize({ ok: true }) as Promise<T>;
+  }
+  if (method === 'DELETE' && pathname.startsWith('/recurring/')) {
+    const storeName = decodeURIComponent(pathname.slice('/recurring/'.length));
+    db.prepare('DELETE FROM recurring_overrides WHERE store_name = ?').run(storeName);
+    return finalize({ ok: true }) as Promise<T>;
+  }
+
+  if (method === 'GET' && pathname === '/reminders') return computeBillReminders() as T;
+  if (method === 'POST' && pathname === '/reminders') {
+    const name = String(body.name || '').trim();
+    const amount = Math.abs(Number(body.amount || 0));
+    if (!name || amount <= 0) throw new Error('Bill name and positive amount are required.');
+    const cadence = body.cadence === 'once' ? 'once' : 'monthly';
+    const id = `bill-${uuid().slice(0, 10)}`;
+    db.prepare(`
+      INSERT INTO bill_reminders (id, name, amount, due_day, due_date, cadence, category, account_id, autopay, remind_days_before, notes, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id, name, Number(amount.toFixed(2)),
+      cadence === 'monthly' ? Math.max(1, Math.min(31, Math.round(Number(body.due_day || 1)))) : null,
+      cadence === 'once' ? String(body.due_date || new Date().toISOString().slice(0, 10)) : null,
+      cadence, String(body.category || 'Bills & Utilities'),
+      body.account_id ? String(body.account_id) : null,
+      body.autopay ? 1 : 0, Math.max(1, Math.min(30, Math.round(Number(body.remind_days_before || 5)))),
+      body.notes ? String(body.notes) : null, new Date().toISOString()
+    );
+    return finalize({ ok: true, id }) as Promise<T>;
+  }
+  if (method === 'POST' && pathname === '/reminders/toggle-paid') {
+    toggleBillReminderPaid(String(body.billKey || ''), String(body.periodKey || ''), Boolean(body.paid));
+    return finalize({ ok: true }) as Promise<T>;
+  }
+  if (method === 'DELETE' && pathname.startsWith('/reminders/')) {
+    db.prepare('DELETE FROM bill_reminders WHERE id = ?').run(pathname.slice('/reminders/'.length));
+    return finalize({ ok: true }) as Promise<T>;
+  }
+
+  // ---------- CREDIT SCORES ----------
+  if (method === 'GET' && pathname === '/credit-scores') return computeCreditScoreHub() as T;
+  if (method === 'POST' && pathname === '/credit-scores') {
+    const score = Math.round(Number(body.score || 0));
+    if (!Number.isFinite(score) || score < 300 || score > 850) throw new Error('Score must be 300–850.');
+    const id = `cs-${uuid().slice(0, 10)}`;
+    db.prepare(`
+      INSERT INTO credit_scores (id, score, bureau, model, source, recorded_date, notes, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id, score, String(body.bureau || 'Experian').trim(), String(body.model || 'FICO 8'),
+      body.source ? String(body.source) : null, String(body.recorded_date || new Date().toISOString().slice(0, 10)),
+      body.notes ? String(body.notes) : null, new Date().toISOString()
+    );
+    return finalize({ ok: true, id }) as Promise<T>;
+  }
+  if (method === 'DELETE' && pathname.startsWith('/credit-scores/')) {
+    db.prepare('DELETE FROM credit_scores WHERE id = ?').run(pathname.slice('/credit-scores/'.length));
+    return finalize({ ok: true }) as Promise<T>;
+  }
+
+  // ---------- CUSTOM SPENDING CYCLES ----------
+  if (method === 'GET' && pathname === '/cycles') {
+    return finalize(computeCycleAnalytics(q.get('includeIsolated') === 'true')) as Promise<T>;
+  }
+  if (method === 'POST' && pathname === '/cycles') {
+    const name = String(body.name || '').trim();
+    if (!name) throw new Error('Cycle name is required.');
+    const mode = body.mode === 'biweekly' || body.mode === 'custom_days' ? body.mode : 'monthly_day';
+    const id = `cyc-${uuid().slice(0, 8)}`;
+    const activate = body.activate !== false;
+    if (activate) db.prepare('UPDATE spending_cycles SET is_active = 0').run();
+    db.prepare(`
+      INSERT INTO spending_cycles (id, name, mode, start_day, anchor_date, length_days, is_active, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id, name, mode,
+      mode === 'monthly_day' ? Math.max(1, Math.min(28, Number(body.start_day || 1))) : null,
+      mode !== 'monthly_day' ? String(body.anchor_date || new Date().toISOString().slice(0, 10)) : null,
+      mode === 'biweekly' ? 14 : mode === 'custom_days' ? Math.max(7, Math.min(90, Number(body.length_days || 30))) : 30,
+      activate ? 1 : 0, new Date().toISOString()
+    );
+    return finalize({ ok: true, id }) as Promise<T>;
+  }
+  const cycleActivateMatch = pathname.match(/^\/cycles\/([^/]+)\/activate$/);
+  if (method === 'POST' && cycleActivateMatch) {
+    db.prepare('UPDATE spending_cycles SET is_active = 0').run();
+    db.prepare('UPDATE spending_cycles SET is_active = 1 WHERE id = ?').run(cycleActivateMatch[1]);
+    return finalize({ ok: true }) as Promise<T>;
+  }
+  const cycleTargetsMatch = pathname.match(/^\/cycles\/([^/]+)\/targets$/);
+  if (method === 'PUT' && cycleTargetsMatch) {
+    const saved = saveCycleTargets(cycleTargetsMatch[1], {
+      expectedIncome: body.expectedIncome === '' || body.expectedIncome == null ? null : Number(body.expectedIncome),
+      spendBudget: body.spendBudget === '' || body.spendBudget == null ? null : Number(body.spendBudget),
+    });
+    return finalize({ ok: true, targets: saved }) as Promise<T>;
+  }
+  if (method === 'DELETE' && pathname.startsWith('/cycles/')) {
+    const count = (db.prepare('SELECT COUNT(*) as c FROM spending_cycles').get() as { c: number }).c;
+    if (count <= 1) throw new Error('You must keep at least one spending cycle.');
+    db.prepare('DELETE FROM spending_cycles WHERE id = ?').run(pathname.slice('/cycles/'.length));
+    return finalize({ ok: true }) as Promise<T>;
+  }
+
+  // ---------- ADVISOR, AFFORDABILITY, BUDGETS & SINKING FUNDS ----------
+  if (method === 'POST' && pathname === '/transfer-advisor') {
+    return computeTransferAndPlanAdvisor({
+      selectedTxIds: Array.isArray(body.selectedTxIds) ? (body.selectedTxIds as string[]) : undefined,
+      customAmount: body.customAmount ? Number(body.customAmount) : undefined,
+    }) as T;
+  }
+  if (method === 'POST' && pathname === '/affordability/check') {
+    return computeAffordabilityAnalysis(body as unknown as Parameters<typeof computeAffordabilityAnalysis>[0]) as T;
+  }
+  if (method === 'GET' && pathname === '/budgets') return computeBudgetsAndFunds() as T;
+  if (method === 'POST' && pathname === '/budgets') {
+    const cat = String(body.category || '').trim();
+    const limit = Math.abs(Number(body.monthly_limit || 0));
+    if (!cat || limit <= 0) throw new Error('Category and positive monthly limit required.');
+    db.prepare(`
+      INSERT INTO budgets (id, category, monthly_limit, updated_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(category) DO UPDATE SET monthly_limit = excluded.monthly_limit, updated_at = excluded.updated_at
+    `).run(`bgt-${uuid().slice(0, 8)}`, cat, limit, new Date().toISOString());
+    return finalize({ ok: true }) as Promise<T>;
+  }
+  if (method === 'DELETE' && pathname.startsWith('/budgets/')) {
+    db.prepare('DELETE FROM budgets WHERE id = ?').run(pathname.slice('/budgets/'.length));
+    return finalize({ ok: true }) as Promise<T>;
+  }
+  if (method === 'POST' && pathname === '/sinking-funds') {
+    const id = `sf-${uuid().slice(0, 8)}`;
+    db.prepare(`
+      INSERT INTO sinking_funds (id, name, target_amount, current_saved, monthly_contribution, target_date, color, notes, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id, String(body.name || '').trim(), Math.abs(Number(body.target_amount || 0)),
+      Math.max(0, Number(body.current_saved || 0)), Math.max(0, Number(body.monthly_contribution || 0)),
+      body.target_date ? String(body.target_date) : null, String(body.color || '#a855f7'),
+      body.notes ? String(body.notes) : null, new Date().toISOString()
+    );
+    return finalize({ ok: true, id }) as Promise<T>;
+  }
+  if (method === 'PATCH' && pathname.startsWith('/sinking-funds/')) {
+    const id = pathname.slice('/sinking-funds/'.length);
+    const existing = db.prepare('SELECT * FROM sinking_funds WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    if (!existing) throw new Error('Sinking fund not found.');
+    db.prepare(`
+      UPDATE sinking_funds SET name = ?, target_amount = ?, current_saved = ?, monthly_contribution = ?, target_date = ?, notes = ? WHERE id = ?
+    `).run(
+      body.name !== undefined ? String(body.name) : existing.name,
+      body.target_amount !== undefined ? Number(body.target_amount) : existing.target_amount,
+      body.current_saved !== undefined ? Number(body.current_saved) : existing.current_saved,
+      body.monthly_contribution !== undefined ? Number(body.monthly_contribution) : existing.monthly_contribution,
+      body.target_date !== undefined ? (body.target_date || null) : existing.target_date,
+      body.notes !== undefined ? (body.notes || null) : existing.notes,
+      id
+    );
+    return finalize({ ok: true }) as Promise<T>;
+  }
+  if (method === 'DELETE' && pathname.startsWith('/sinking-funds/')) {
+    db.prepare('DELETE FROM sinking_funds WHERE id = ?').run(pathname.slice('/sinking-funds/'.length));
+    return finalize({ ok: true }) as Promise<T>;
+  }
+
+  // ---------- TAX & CASH TIPS ----------
+  if (method === 'GET' && pathname === '/tax-report') {
+    return computeTaxReport(q.get('tag') || undefined) as T;
+  }
+  if (method === 'PUT' && pathname === '/tax-report/settings') {
+    const saved = saveTaxSettings({
+      filingStatus:
+        body.filingStatus === 'married_joint' || body.filingStatus === 'head_of_household' || body.filingStatus === 'single'
+          ? body.filingStatus
+          : undefined,
+      filingMode: body.filingMode === 'self_employed' || body.filingMode === 'w2_tipped' ? body.filingMode : undefined,
+      stateCode: body.stateCode !== undefined ? String(body.stateCode || '') : undefined,
+      stateRatePct: body.stateRatePct !== undefined && body.stateRatePct !== '' ? Number(body.stateRatePct) : undefined,
+      localRatePct: body.localRatePct !== undefined && body.localRatePct !== '' ? Number(body.localRatePct) : undefined,
+      w2WithheldOverride:
+        body.w2WithheldOverride === '' || body.w2WithheldOverride === null
+          ? null
+          : body.w2WithheldOverride !== undefined
+            ? Number(body.w2WithheldOverride)
+            : undefined,
+      annualCapitalGains: body.annualCapitalGains !== undefined && body.annualCapitalGains !== '' ? Number(body.annualCapitalGains) : undefined,
+      annualPropertyTax: body.annualPropertyTax !== undefined && body.annualPropertyTax !== '' ? Number(body.annualPropertyTax) : undefined,
+    });
+    return finalize({ ok: true, settings: saved }) as Promise<T>;
+  }
+  if (method === 'POST' && pathname === '/tax-report/check-updates') {
+    const fresh = await preloadBrowserTaxTables('./rules/tax-tables.json');
+    if (fresh) {
+      saveUpdatedTaxTables(JSON.parse(fresh));
+    }
+    const current = loadTaxTables(true);
+    return finalize({
+      ok: true,
+      updated: Boolean(fresh),
+      rulesVersion: current.rulesVersion,
+      taxYear: current.taxYear,
+      updatedAt: current.updatedAt,
+      releaseNotes: current.releaseNotes,
+    }) as Promise<T>;
+  }
+
+  // ---------- ACCOUNTS & NET WORTH ----------
+  if (method === 'GET' && pathname === '/accounts') {
+    const accounts = db
+      .prepare('SELECT a.*, (SELECT COUNT(*) FROM transactions t WHERE t.account_id = a.id) as tx_count FROM accounts a ORDER BY a.is_liability ASC, a.balance DESC')
+      .all();
+    return { accounts } as T;
+  }
+  if (method === 'POST' && pathname === '/accounts') {
+    const name = String(body.name || '').trim();
+    if (!name) throw new Error('Account name is required.');
+    const type = String(body.type || 'credit');
+    const isLiab = type === 'credit' || type === 'loan' || Boolean(body.is_liability) ? 1 : 0;
+    const id = `acct-${uuid().slice(0, 10)}`;
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO accounts (id, provider, institution, name, mask, type, subtype, color, balance, credit_limit, apr, min_payment, statement_day, due_day, rewards_json, currency, is_liability, last_synced, created_at)
+      VALUES (?, 'manual', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'USD', ?, ?, ?)
+    `).run(
+      id, String(body.institution || 'Manual').trim(), name,
+      body.mask ? String(body.mask).slice(-4) : null, type,
+      body.subtype ? String(body.subtype) : type, String(body.color || (isLiab ? '#3b82f6' : '#10b981')),
+      Math.abs(Number(body.balance || 0)),
+      body.credit_limit != null && body.credit_limit !== '' ? Number(body.credit_limit) : null,
+      body.apr != null && body.apr !== '' ? Number(body.apr) : null,
+      body.min_payment != null && body.min_payment !== '' ? Number(body.min_payment) : null,
+      body.statement_day ? Number(body.statement_day) : null,
+      body.due_day ? Number(body.due_day) : null,
+      body.rewards_json ? (typeof body.rewards_json === 'string' ? body.rewards_json : JSON.stringify(body.rewards_json)) : null,
+      isLiab, now, now
+    );
+    return finalize({ ok: true, id }) as Promise<T>;
+  }
+  if (method === 'PATCH' && pathname.startsWith('/accounts/')) {
+    const id = pathname.slice('/accounts/'.length);
+    const ex = db.prepare('SELECT * FROM accounts WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    if (!ex) throw new Error('Account not found.');
+    db.prepare(`
+      UPDATE accounts SET name = ?, institution = ?, mask = ?, color = ?, balance = ?, credit_limit = ?, apr = ?, min_payment = ?, statement_day = ?, due_day = ? WHERE id = ?
+    `).run(
+      body.name !== undefined ? String(body.name) : ex.name,
+      body.institution !== undefined ? String(body.institution) : ex.institution,
+      body.mask !== undefined ? (body.mask ? String(body.mask).slice(-4) : null) : ex.mask,
+      body.color !== undefined ? String(body.color) : ex.color,
+      body.balance !== undefined ? Math.abs(Number(body.balance)) : ex.balance,
+      body.credit_limit !== undefined ? (body.credit_limit === '' || body.credit_limit === null ? null : Number(body.credit_limit)) : ex.credit_limit,
+      body.apr !== undefined ? (body.apr === '' || body.apr === null ? null : Number(body.apr)) : ex.apr,
+      body.min_payment !== undefined ? (body.min_payment === '' || body.min_payment === null ? null : Number(body.min_payment)) : ex.min_payment,
+      body.statement_day !== undefined ? (body.statement_day ? Number(body.statement_day) : null) : ex.statement_day,
+      body.due_day !== undefined ? (body.due_day ? Number(body.due_day) : null) : ex.due_day,
+      id
+    );
+    return finalize({ ok: true }) as Promise<T>;
+  }
+  if (method === 'DELETE' && pathname.startsWith('/accounts/')) {
+    db.prepare('DELETE FROM accounts WHERE id = ?').run(pathname.slice('/accounts/'.length));
+    return finalize({ ok: true }) as Promise<T>;
+  }
+  if (method === 'POST' && pathname === '/net-worth/snapshot') {
+    const nw = computeNetWorthSummary();
+    const today = new Date().toISOString().slice(0, 10);
+    const id = `snap-${uuid().slice(0, 10)}`;
+    db.prepare(`
+      INSERT INTO net_worth_snapshots (id, snapshot_date, total_assets, total_liabilities, net_worth, credit_card_debt, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(id, today, nw.totalAssets, nw.totalLiabilities, nw.netWorth, nw.creditCardDebt, new Date().toISOString());
+    return finalize({ ok: true, id }) as Promise<T>;
+  }
+
+  // ---------- TRANSACTIONS ----------
+  if (method === 'GET' && pathname === '/transactions') {
+    const queryStr = (q.get('q') || '').trim();
+    const fuzzy = q.get('fuzzy') !== 'false';
+    const acctFilter = q.get('accountId') || '';
+    const dirFilter = q.get('direction') || '';
+    const taxFilter = q.get('taxTag') || '';
+    const intentFilter = q.get('planIntent') || '';
+    const isolatedMode = q.get('isolated') || 'all';
+    const ungroupedMode = q.get('ungrouped') || 'all';
+
+    let txs = getAllEnrichedTransactions();
+    if (acctFilter) txs = txs.filter((t) => t.account_id === acctFilter);
+    if (dirFilter) txs = txs.filter((t) => t.direction === dirFilter);
+    if (taxFilter) txs = txs.filter((t) => t.tax_tag === taxFilter);
+    if (intentFilter === 'any') txs = txs.filter((t) => Boolean(t.plan_intent));
+    else if (intentFilter) txs = txs.filter((t) => t.plan_intent === intentFilter);
+    if (isolatedMode === 'only') txs = txs.filter((t) => t.is_isolated === 1);
+    else if (isolatedMode === 'exclude') txs = txs.filter((t) => t.is_isolated === 0);
+    if (ungroupedMode === 'only') txs = txs.filter((t) => t.is_ungrouped === 1);
+
+    const out: Array<EnrichedTxRow & { fuzzyScore?: number; matchedField?: string }> = [];
+    if (queryStr) {
+      const lower = queryStr.toLowerCase();
+      for (const tx of txs) {
+        if (!fuzzy) {
+          const hay = `${tx.store_name} ${tx.raw_name} ${tx.category} ${tx.account_name} ${tx.notes || ''} ${tx.amazon_items.map((i) => i.title).join(' ')}`.toLowerCase();
+          if (hay.includes(lower)) out.push(tx);
+        } else {
+          let bestScore = 0;
+          let bestField = 'Store';
+          const checks: Array<[string, string]> = [
+            ['Store', tx.store_name],
+            ['Raw Descriptor', tx.raw_name],
+            ['Category', tx.category],
+            ['Account', tx.account_name],
+          ];
+          if (tx.notes) checks.push(['Notes', tx.notes]);
+          for (const it of tx.amazon_items) checks.push(['Receipt Item', it.title]);
+          for (const [label, val] of checks) {
+            const sc = compositeFuzzyScore(queryStr, val).score;
+            if (sc > bestScore) {
+              bestScore = sc;
+              bestField = label;
+            }
+          }
+          if (bestScore >= 0.45) {
+            out.push({ ...tx, fuzzyScore: bestScore, matchedField: bestField });
+          }
+        }
+      }
+      if (fuzzy) out.sort((a, b) => (b.fuzzyScore || 0) - (a.fuzzyScore || 0));
+    } else {
+      out.push(...txs);
+    }
+
+    let totalDebits = 0;
+    let totalCredits = 0;
+    let isolatedTotal = 0;
+    let ungroupedCount = 0;
+    for (const t of out) {
+      if (t.direction === 'credit') totalCredits += t.amount;
+      else totalDebits += t.amount;
+      if (t.is_isolated === 1) isolatedTotal += t.direction === 'credit' ? -t.amount : t.amount;
+      if (t.is_ungrouped === 1) ungroupedCount++;
+    }
+    return {
+      transactions: out,
+      summary: {
+        count: out.length,
+        totalDebits: Number(totalDebits.toFixed(2)),
+        totalCredits: Number(totalCredits.toFixed(2)),
+        netAmount: Number((totalDebits - totalCredits).toFixed(2)),
+        isolatedTotal: Number(isolatedTotal.toFixed(2)),
+        ungroupedCount,
+      },
+    } as T;
+  }
+
+  if (method === 'POST' && pathname === '/transactions') {
+    const rawAcctId = String(body.account_id || '__cash__');
+    const accountId = resolveOrCreateOffBankAccount(
+      rawAcctId,
+      body.custom_source_name ? String(body.custom_source_name) : undefined,
+      body.custom_source_type ? String(body.custom_source_type) : undefined
+    );
+    const amount = Math.abs(Number(body.amount || 0));
+    const rawName = String(body.raw_name || body.store_name || 'Manual Entry').trim();
+    const dir = body.direction === 'credit' ? 'credit' : 'debit';
+    const aliases = db.prepare('SELECT * FROM merchant_aliases').all() as unknown as MerchantAlias[];
+    const norm = normalizeMerchantName(rawName, aliases);
+    const id = `tx-${uuid().slice(0, 12)}`;
+    const now = new Date().toISOString();
+    const isAmazon = norm.isAmazon || /amazon|amzn/i.test(rawName) ? 1 : 0;
+
+    db.prepare(`
+      INSERT INTO transactions (id, account_id, date, amount, direction, raw_name, merchant_name, store_name, category, pending, notes, is_amazon, is_isolated, plan_label, plan_total_months, plan_current_month, plan_apr, plan_promo_end, sinking_fund_id, tax_tag, plan_intent, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id, accountId, String(body.date || now.slice(0, 10)), Number(amount.toFixed(2)), dir,
+      rawName, norm.storeName, String(body.store_name || norm.storeName),
+      String(body.category || norm.suggestedCategory || 'Uncategorized'),
+      body.pending ? 1 : 0, body.notes ? String(body.notes) : null, isAmazon,
+      body.is_isolated ? 1 : 0, body.plan_label ? String(body.plan_label) : null,
+      body.plan_total_months ? Number(body.plan_total_months) : null,
+      body.plan_current_month ? Number(body.plan_current_month) : null,
+      body.plan_apr != null && body.plan_apr !== '' ? Number(body.plan_apr) : null,
+      body.plan_promo_end ? String(body.plan_promo_end) : null,
+      body.sinking_fund_id ? String(body.sinking_fund_id) : null,
+      body.tax_tag ? String(body.tax_tag) : null,
+      body.plan_intent ? String(body.plan_intent) : null, now
+    );
+
+    if (body.update_source_balance) {
+      const acct = db.prepare('SELECT balance, is_liability FROM accounts WHERE id = ?').get(accountId) as
+        | { balance: number; is_liability: number }
+        | undefined;
+      if (acct) {
+        const delta = acct.is_liability === 1 ? (dir === 'credit' ? -amount : amount) : dir === 'credit' ? amount : -amount;
+        db.prepare('UPDATE accounts SET balance = ? WHERE id = ?').run(
+          Number(Math.max(0, acct.balance + delta).toFixed(2)),
+          accountId
+        );
+      }
+    }
+    reconcileAmazonTransactions();
+    return finalize({ ok: true, id, accountId }) as Promise<T>;
+  }
+
+  if (method === 'PATCH' && pathname.startsWith('/transactions/')) {
+    const id = pathname.slice('/transactions/'.length);
+    const ex = db.prepare('SELECT * FROM transactions WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    if (!ex) throw new Error('Transaction not found.');
+    const nextStore = body.store_name !== undefined && String(body.store_name).trim() ? String(body.store_name).trim() : String(ex.store_name);
+    db.prepare(`
+      UPDATE transactions SET
+        account_id = ?, date = ?, amount = ?, direction = ?, raw_name = ?, merchant_name = ?, store_name = ?,
+        category = ?, pending = ?, notes = ?, is_isolated = ?, plan_label = ?, plan_total_months = ?,
+        plan_current_month = ?, plan_apr = ?, plan_promo_end = ?, sinking_fund_id = ?, tax_tag = ?, plan_intent = ?, is_ungrouped = ?
+      WHERE id = ?
+    `).run(
+      body.account_id ? String(body.account_id) : ex.account_id,
+      body.date ? String(body.date).slice(0, 10) : ex.date,
+      body.amount !== undefined && body.amount !== '' ? Number(Math.abs(Number(body.amount)).toFixed(2)) : ex.amount,
+      body.direction === 'credit' || body.direction === 'debit' ? body.direction : ex.direction,
+      body.raw_name !== undefined && String(body.raw_name).trim() ? String(body.raw_name).trim() : ex.raw_name,
+      nextStore,
+      nextStore,
+      body.category !== undefined ? String(body.category).trim() : ex.category,
+      body.pending !== undefined ? (body.pending ? 1 : 0) : ex.pending,
+      body.notes !== undefined ? (body.notes ? String(body.notes) : null) : ex.notes,
+      body.is_isolated !== undefined ? (body.is_isolated ? 1 : 0) : ex.is_isolated,
+      body.plan_label !== undefined ? (body.plan_label ? String(body.plan_label) : null) : ex.plan_label,
+      body.plan_total_months !== undefined ? (body.plan_total_months ? Number(body.plan_total_months) : null) : ex.plan_total_months,
+      body.plan_current_month !== undefined ? (body.plan_current_month ? Number(body.plan_current_month) : null) : ex.plan_current_month,
+      body.plan_apr !== undefined ? (body.plan_apr === null || body.plan_apr === '' ? null : Number(body.plan_apr)) : ex.plan_apr,
+      body.plan_promo_end !== undefined ? (body.plan_promo_end ? String(body.plan_promo_end) : null) : ex.plan_promo_end,
+      body.sinking_fund_id !== undefined ? (body.sinking_fund_id ? String(body.sinking_fund_id) : null) : ex.sinking_fund_id,
+      body.tax_tag !== undefined ? (body.tax_tag ? String(body.tax_tag) : null) : ex.tax_tag,
+      body.plan_intent !== undefined ? (body.plan_intent ? String(body.plan_intent) : null) : ex.plan_intent,
+      body.is_ungrouped !== undefined ? (body.is_ungrouped ? 1 : 0) : ex.is_ungrouped,
+      id
+    );
+    return finalize({ ok: true }) as Promise<T>;
+  }
+
+  if (method === 'POST' && pathname === '/transactions/batch') {
+    const ids = Array.isArray(body.ids) ? (body.ids as string[]) : [];
+    const action = String(body.action || '');
+    let updated = 0;
+    for (const id of ids) {
+      if (action === 'group_store' && body.storeName) {
+        db.prepare('UPDATE transactions SET store_name = ?, is_ungrouped = 0 WHERE id = ?').run(String(body.storeName).trim(), id);
+        updated++;
+      } else if (action === 'ungroup') {
+        db.prepare('UPDATE transactions SET previous_store_name = COALESCE(previous_store_name, store_name), is_ungrouped = 1 WHERE id = ?').run(id);
+        updated++;
+      } else if (action === 'restore_group') {
+        db.prepare('UPDATE transactions SET store_name = COALESCE(previous_store_name, store_name), is_ungrouped = 0 WHERE id = ?').run(id);
+        updated++;
+      } else if (action === 'isolate') {
+        db.prepare('UPDATE transactions SET is_isolated = 1, plan_label = COALESCE(plan_label, ?) WHERE id = ?').run(String(body.planLabel || 'Isolated Group'), id);
+        updated++;
+      } else if (action === 'unisolate') {
+        db.prepare('UPDATE transactions SET is_isolated = 0 WHERE id = ?').run(id);
+        updated++;
+      } else if (action === 'tax_tag') {
+        db.prepare('UPDATE transactions SET tax_tag = ? WHERE id = ?').run(body.taxTag ? String(body.taxTag) : null, id);
+        updated++;
+      } else if (action === 'plan_intent') {
+        db.prepare('UPDATE transactions SET plan_intent = ? WHERE id = ?').run(body.planIntent ? String(body.planIntent) : null, id);
+        updated++;
+      }
+    }
+    return finalize({ ok: true, updated }) as Promise<T>;
+  }
+
+  if (method === 'DELETE' && pathname.startsWith('/transactions/')) {
+    db.prepare('DELETE FROM transactions WHERE id = ?').run(pathname.slice('/transactions/'.length));
+    return finalize({ ok: true }) as Promise<T>;
+  }
+
+  // ---------- STORES & FUZZY STUDIO ----------
+  if (method === 'GET' && pathname === '/stores') {
+    const txs = getAllEnrichedTransactions();
+    const map = new Map<string, { storeName: string; transactions: EnrichedTxRow[] }>();
+    const ungrouped: EnrichedTxRow[] = [];
+    for (const t of txs) {
+      if (t.is_ungrouped === 1) {
+        ungrouped.push(t);
+        continue;
+      }
+      const g = map.get(t.store_name) || { storeName: t.store_name, transactions: [] };
+      g.transactions.push(t);
+      map.set(t.store_name, g);
+    }
+    const stores = Array.from(map.values()).map((g) => {
+      let totalDebits = 0;
+      let totalCredits = 0;
+      let isolatedCount = 0;
+      let amazonItemsCount = 0;
+      const acctMap = new Map<string, { id: string; name: string; mask: string | null; color: string; count: number }>();
+      for (const tx of g.transactions) {
+        if (tx.direction === 'credit') totalCredits += tx.amount;
+        else totalDebits += tx.amount;
+        if (tx.is_isolated === 1) isolatedCount++;
+        amazonItemsCount += tx.amazon_items.length;
+        const a = acctMap.get(tx.account_id) || { id: tx.account_id, name: tx.account_name, mask: tx.account_mask, color: tx.account_color, count: 0 };
+        a.count++;
+        acctMap.set(tx.account_id, a);
+      }
+      const netSpend = Number((totalDebits - totalCredits).toFixed(2));
+      return {
+        storeName: g.storeName,
+        primaryCategory: g.transactions[0]?.category || 'Uncategorized',
+        transactionCount: g.transactions.length,
+        isolatedCount,
+        totalDebits: Number(totalDebits.toFixed(2)),
+        totalCredits: Number(totalCredits.toFixed(2)),
+        netSpend,
+        avgTicket: Number((netSpend / Math.max(1, g.transactions.length)).toFixed(2)),
+        lastDate: g.transactions[0]?.date || '',
+        accounts: Array.from(acctMap.values()),
+        amazonItemsCount,
+        transactions: g.transactions,
+      };
+    }).sort((a, b) => b.netSpend - a.netSpend);
+
+    return { stores, ungroupedTransactions: ungrouped } as T;
+  }
+
+  if (method === 'POST' && pathname === '/stores/merge') {
+    const sources = Array.isArray(body.sourceStores) ? (body.sourceStores as string[]) : [];
+    const target = String(body.targetStore || '').trim();
+    let updatedRows = 0;
+    for (const s of sources) {
+      const r = db.prepare('UPDATE transactions SET store_name = ?, is_ungrouped = 0 WHERE store_name = ?').run(target, s);
+      updatedRows += r.changes;
+    }
+    return finalize({ ok: true, updatedRows }) as Promise<T>;
+  }
+
+  if (method === 'GET' && pathname === '/fuzzy/analysis') {
+    const txs = getAllEnrichedTransactions();
+    return {
+      mergeSuggestions: findStoreMergeSuggestions(txs),
+      potentialDuplicates: findPotentialDuplicates(txs),
+      aliases: db.prepare('SELECT * FROM merchant_aliases ORDER BY created_at DESC').all(),
+    } as T;
+  }
+  if (method === 'GET' && pathname === '/fuzzy/search') {
+    const queryStr = (q.get('q') || '').trim();
+    const minScore = Math.max(0.2, Math.min(0.95, Number(q.get('minScore') || 0.45)));
+    if (!queryStr) return { query: '', matches: [] } as T;
+    const txs = getAllEnrichedTransactions();
+    const matches = [];
+    for (const tx of txs) {
+      const sb = compositeFuzzyScore(queryStr, tx.store_name);
+      const rb = compositeFuzzyScore(queryStr, tx.raw_name);
+      let best = sb.score >= rb.score ? { field: 'Store Name', text: tx.store_name, breakdown: sb } : { field: 'Raw Descriptor', text: tx.raw_name, breakdown: rb };
+      for (const it of tx.amazon_items) {
+        const ib = compositeFuzzyScore(queryStr, it.title);
+        if (ib.score > best.breakdown.score) best = { field: 'Receipt Item', text: it.title, breakdown: ib };
+      }
+      if (best.breakdown.score >= minScore) {
+        matches.push({ transaction: tx, matchedField: best.field, matchedText: best.text, breakdown: best.breakdown });
+      }
+    }
+    matches.sort((a, b) => b.breakdown.score - a.breakdown.score);
+    return { query: queryStr, matches: matches.slice(0, 60) } as T;
+  }
+  if (method === 'POST' && pathname === '/fuzzy/aliases') {
+    const id = `alias-${uuid().slice(0, 10)}`;
+    db.prepare('INSERT INTO merchant_aliases (id, pattern, canonical_name, default_category, created_at) VALUES (?, ?, ?, ?, ?)').run(
+      id, String(body.pattern || '').trim(), String(body.canonical_name || '').trim(), body.default_category || null, new Date().toISOString()
+    );
+    return finalize({ ok: true, id }) as Promise<T>;
+  }
+  if (method === 'DELETE' && pathname.startsWith('/fuzzy/aliases/')) {
+    db.prepare('DELETE FROM merchant_aliases WHERE id = ?').run(pathname.slice('/fuzzy/aliases/'.length));
+    return finalize({ ok: true }) as Promise<T>;
+  }
+
+  // ---------- RECEIPTS (AMAZON & MULTI-RETAILER) ----------
+  if (method === 'GET' && pathname === '/amazon/orders') {
+    const orders = db.prepare('SELECT * FROM amazon_orders ORDER BY order_date DESC').all() as Array<Record<string, unknown>>;
+    const items = db.prepare('SELECT * FROM amazon_items').all() as Array<Record<string, unknown>>;
+    const matches = db.prepare(`
+      SELECT m.*, t.date as tx_date, t.amount as tx_amount, t.raw_name as tx_raw_name,
+             a.name as account_name, a.mask as account_mask, a.color as account_color
+      FROM amazon_matches m
+      JOIN transactions t ON t.id = m.transaction_id
+      JOIN accounts a ON a.id = t.account_id
+    `).all() as Array<Record<string, unknown>>;
+    const unmatchedTx = db.prepare(`
+      SELECT t.*, a.name as account_name, a.mask as account_mask, a.color as account_color
+      FROM transactions t
+      JOIN accounts a ON a.id = t.account_id
+      LEFT JOIN amazon_matches m ON m.transaction_id = t.id
+      WHERE t.is_amazon = 1 AND m.id IS NULL
+      ORDER BY t.date DESC
+    `).all();
+    const enriched = orders.map((o) => ({
+      ...o,
+      items: items.filter((it) => it.order_id === o.order_id),
+      matches: matches.filter((m) => m.order_id === o.order_id),
+    }));
+    return {
+      orders: enriched,
+      unmatchedTransactions: unmatchedTx,
+      stats: {
+        totalOrders: orders.length,
+        totalItems: items.length,
+        matchedTransactions: matches.length,
+        unmatchedAmazonCharges: unmatchedTx.length,
+      },
+    } as T;
+  }
+  if (method === 'POST' && pathname === '/amazon/import') {
+    const parsed = parseAmazonContent(String(body.content || ''), String(body.retailer || 'Amazon'));
+    if (parsed.length === 0) throw new Error('No orders could be parsed.');
+    const saved = saveAmazonOrders(parsed, 'import');
+    const reconciled = reconcileAmazonTransactions();
+    return finalize({ ok: true, saved, reconciled }) as Promise<T>;
+  }
+  if (method === 'POST' && pathname === '/amazon/reconcile') {
+    return finalize({ ok: true, ...reconcileAmazonTransactions() }) as Promise<T>;
+  }
+  if (method === 'POST' && pathname === '/amazon/match') {
+    const tx = db.prepare('SELECT amount FROM transactions WHERE id = ?').get(String(body.transactionId)) as { amount: number } | undefined;
+    if (!tx) throw new Error('Transaction not found.');
+    db.prepare(`
+      INSERT INTO amazon_matches (id, transaction_id, order_id, confidence, match_type, matched_amount, manual_override, created_at)
+      VALUES (?, ?, ?, 1.0, 'manual', ?, 1, ?)
+      ON CONFLICT(transaction_id) DO UPDATE SET order_id = excluded.order_id, confidence = 1.0, match_type = 'manual', matched_amount = excluded.matched_amount, manual_override = 1, created_at = excluded.created_at
+    `).run(`amzm-${uuid().slice(0, 12)}`, String(body.transactionId), String(body.orderId), tx.amount, new Date().toISOString());
+    return finalize({ ok: true }) as Promise<T>;
+  }
+  if (method === 'DELETE' && pathname.startsWith('/amazon/match/')) {
+    db.prepare('DELETE FROM amazon_matches WHERE transaction_id = ?').run(pathname.slice('/amazon/match/'.length));
+    return finalize({ ok: true }) as Promise<T>;
+  }
+
+  // ---------- CONNECTORS, STATEMENT IMPORT & SAMPLE DATA CLEAR ----------
+  if (method === 'GET' && pathname === '/connectors/status') {
+    return {
+      staticPwaMode: true,
+      plaid: { configured: false, env: 'sandbox', items: [] },
+      simplefin: { items: [] },
+    } as T;
+  }
+  if (method === 'POST' && pathname === '/connectors/statement/import') {
+    const res = importStatementTransactions({
+      accountId: String(body.accountId || ''),
+      content: String(body.content || ''),
+      format: (body.format as 'auto' | 'csv' | 'ofx') || 'auto',
+      invertSign: Boolean(body.invertSign),
+    });
+    return finalize({ ok: true, ...res }) as Promise<T>;
+  }
+  if (method === 'POST' && pathname === '/connectors/demo/reset') {
+    return finalize({ ok: true, ...seedDemoData(true) }) as Promise<T>;
+  }
+  if (method === 'POST' && pathname === '/connectors/demo/clear') {
+    const mode = body.mode === 'all' ? 'all' : 'demo_only';
+    db.exec('BEGIN');
+    try {
+      if (mode === 'all') {
+        db.exec(`
+          DELETE FROM amazon_matches; DELETE FROM amazon_items; DELETE FROM amazon_orders;
+          DELETE FROM transactions; DELETE FROM accounts; DELETE FROM merchant_aliases;
+          DELETE FROM budgets; DELETE FROM sinking_funds; DELETE FROM recurring_overrides;
+          DELETE FROM credit_scores; DELETE FROM net_worth_snapshots; DELETE FROM bill_reminders;
+        `);
+      } else {
+        db.exec(`
+          DELETE FROM amazon_matches WHERE order_id IN (SELECT order_id FROM amazon_orders WHERE source = 'demo') OR transaction_id LIKE 'demo-tx-%';
+          DELETE FROM amazon_items WHERE order_id IN (SELECT order_id FROM amazon_orders WHERE source = 'demo');
+          DELETE FROM amazon_orders WHERE source = 'demo';
+          DELETE FROM transactions WHERE id LIKE 'demo-tx-%' OR account_id IN ('acct-chase-sapphire','acct-amex-gold','acct-capone-savor','acct-citi-custom','acct-auto-loan','acct-chase-checking','acct-marcus-hysa','acct-fidelity-brokerage','acct-vanguard-401k');
+          DELETE FROM accounts WHERE provider = 'demo' OR id IN ('acct-auto-loan','acct-fidelity-brokerage','acct-vanguard-401k');
+          DELETE FROM budgets WHERE id LIKE 'bgt-%';
+          DELETE FROM sinking_funds WHERE id IN ('sf-tech','sf-travel','sf-home');
+          DELETE FROM credit_scores WHERE id LIKE 'cs-demo-%';
+          DELETE FROM net_worth_snapshots WHERE id LIKE 'snap-demo-%';
+        `);
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+    logAudit(mode === 'all' ? 'VAULT_CLEARED_ALL' : 'DEMO_DATA_CLEARED', `Cleared (${mode})`);
+    return finalize({ ok: true, mode }) as Promise<T>;
+  }
+
+  if (pathname.startsWith('/connectors/plaid/') || pathname.startsWith('/connectors/simplefin/')) {
+    throw new Error(
+      'In 100% Zero-Server Static PWA mode, sync bank accounts instantly using Statement Import (CSV / OFX / QFX) or manual entries — zero backend server required!'
+    );
+  }
+
+  throw new Error(`Unsupported local route: ${method} ${pathname}`);
+}

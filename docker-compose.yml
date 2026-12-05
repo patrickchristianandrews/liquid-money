@@ -1,0 +1,15 @@
+services:
+  vaultledger:
+    build: .
+    container_name: vaultledger
+    restart: unless-stopped
+    ports:
+      - "4173:4173"
+    environment:
+      - HOST=0.0.0.0
+      - PORT=4173
+      - COOKIE_SECURE=true
+      # Optional: uncomment to require an invite code when friends create a new private vault
+      # - INVITE_CODE=choose-your-secret-invite-code
+    volumes:
+      - ./data:/app/data

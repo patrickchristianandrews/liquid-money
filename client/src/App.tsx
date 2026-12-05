@@ -1,0 +1,574 @@
+import React, { useEffect, useState, useCallback } from 'react';
+import {
+  LayoutDashboard,
+  Receipt,
+  Package,
+  PiggyBank,
+  CreditCard,
+  ShieldCheck,
+  Droplets,
+  Lock,
+  Menu,
+  X,
+  Download,
+} from 'lucide-react';
+import { api, setCsrfToken, setUnauthorizedHandler } from './api';
+import type { AuthStatus, OverviewResponse } from './types';
+import { LockScreen } from './components/LockScreen';
+import { OverviewView } from './components/OverviewView';
+import { TransactionsView } from './components/TransactionsView';
+import { StoresView } from './components/StoresView';
+import { FuzzyStudioView } from './components/FuzzyStudioView';
+import { AmazonView } from './components/AmazonView';
+import { DebtView } from './components/DebtView';
+import { NetWorthView } from './components/NetWorthView';
+import { ConnectView } from './components/ConnectView';
+import { SecurityView } from './components/SecurityView';
+import { BudgetsFundsView } from './components/BudgetsFundsView';
+import { AffordabilityPlannerView } from './components/AffordabilityPlannerView';
+import { SpendingCyclesView } from './components/SpendingCyclesView';
+import { RecurringView } from './components/RecurringView';
+import { CardsOptimizerView } from './components/CardsOptimizerView';
+import { TransferPlanAdvisorView } from './components/TransferPlanAdvisorView';
+import { CreditScoreView } from './components/CreditScoreView';
+import { TaxReportsView } from './components/TaxReportsView';
+import { ShareInstallView } from './components/ShareInstallView';
+
+type Pillar = 'overview' | 'transactions' | 'receipts' | 'budgets' | 'credit' | 'vault';
+type TxSubTab = 'ledger' | 'stores' | 'fuzzy' | 'tax';
+type BudgetSubTab = 'afford' | 'cycles' | 'recurring' | 'budgets';
+type CreditSubTab = 'debt' | 'advisor' | 'optimizer' | 'scores' | 'networth';
+type VaultSubTab = 'connect' | 'security' | 'share';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+export default function App() {
+  const [auth, setAuth] = useState<AuthStatus | null>(null);
+  const [pillar, setPillar] = useState<Pillar>('overview');
+  const [txSub, setTxSub] = useState<TxSubTab>('ledger');
+  const [budgetSub, setBudgetSub] = useState<BudgetSubTab>('afford');
+  const [creditSub, setCreditSub] = useState<CreditSubTab>('debt');
+  const [vaultSub, setVaultSub] = useState<VaultSubTab>('connect');
+  const [includeIsolated, setIncludeIsolated] = useState(false);
+  const [overview, setOverview] = useState<OverviewResponse | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+
+  useEffect(() => {
+    const onInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', onInstall);
+    return () => window.removeEventListener('beforeinstallprompt', onInstall);
+  }, []);
+
+  const checkAuth = useCallback(async () => {
+    const st = await api<AuthStatus>('/auth/status');
+    setCsrfToken(st.csrfToken);
+    setAuth(st);
+  }, []);
+
+  const loadOverview = useCallback(async () => {
+    const data = await api<OverviewResponse>(
+      `/overview?includeIsolated=${includeIsolated}`
+    );
+    setOverview(data);
+  }, [includeIsolated]);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setOverview(null);
+      checkAuth();
+    });
+    checkAuth();
+  }, [checkAuth]);
+
+  useEffect(() => {
+    if (auth?.authenticated) {
+      loadOverview();
+    }
+  }, [auth?.authenticated, loadOverview]);
+
+  const handleLock = async () => {
+    await api('/auth/lock', { method: 'POST' });
+    setCsrfToken(null);
+    setOverview(null);
+    setMobileMenuOpen(false);
+    await checkAuth();
+  };
+
+  // Smart deep-navigation helper from Overview shortcuts
+  const navigateTo = (target: string) => {
+    setMobileMenuOpen(false);
+    if (target === 'overview') return setPillar('overview');
+    if (target === 'transactions') {
+      setPillar('transactions');
+      setTxSub('ledger');
+      return;
+    }
+    if (target === 'stores') {
+      setPillar('transactions');
+      setTxSub('stores');
+      return;
+    }
+    if (target === 'fuzzy') {
+      setPillar('transactions');
+      setTxSub('fuzzy');
+      return;
+    }
+    if (target === 'tax') {
+      setPillar('transactions');
+      setTxSub('tax');
+      return;
+    }
+    if (target === 'amazon' || target === 'receipts') {
+      setPillar('receipts');
+      return;
+    }
+    if (target === 'budgets') {
+      setPillar('budgets');
+      setBudgetSub('budgets');
+      return;
+    }
+    if (target === 'afford') {
+      setPillar('budgets');
+      setBudgetSub('afford');
+      return;
+    }
+    if (target === 'cycles') {
+      setPillar('budgets');
+      setBudgetSub('cycles');
+      return;
+    }
+    if (target === 'recurring') {
+      setPillar('budgets');
+      setBudgetSub('recurring');
+      return;
+    }
+    if (target === 'debt') {
+      setPillar('credit');
+      setCreditSub('debt');
+      return;
+    }
+    if (target === 'advisor') {
+      setPillar('credit');
+      setCreditSub('advisor');
+      return;
+    }
+    if (target === 'optimizer') {
+      setPillar('credit');
+      setCreditSub('optimizer');
+      return;
+    }
+    if (target === 'scores') {
+      setPillar('credit');
+      setCreditSub('scores');
+      return;
+    }
+    if (target === 'networth') {
+      setPillar('credit');
+      setCreditSub('networth');
+      return;
+    }
+    if (target === 'connect' || target === 'vault') {
+      setPillar('vault');
+      setVaultSub('connect');
+      return;
+    }
+    if (target === 'security') {
+      setPillar('vault');
+      setVaultSub('security');
+      return;
+    }
+    if (target === 'share') {
+      setPillar('vault');
+      setVaultSub('share');
+    }
+  };
+
+  if (!auth) {
+    return (
+      <div className="lock-screen">
+        <div style={{ color: 'var(--text-muted)' }}>Connecting to local Liquid Money server...</div>
+      </div>
+    );
+  }
+
+  if (!auth.authenticated) {
+    return (
+      <LockScreen
+        status={auth}
+        onAuthenticated={async () => {
+          await checkAuth();
+        }}
+      />
+    );
+  }
+
+  const pillars: Array<{ id: Pillar; label: string; icon: React.ReactNode; badge?: string }> = [
+    { id: 'overview', label: 'Overview', icon: <LayoutDashboard size={17} /> },
+    {
+      id: 'transactions',
+      label: 'Transactions',
+      icon: <Receipt size={17} />,
+      badge:
+        overview && overview.insights.isolatedSummary.count > 0
+          ? `${overview.insights.isolatedSummary.count} plan`
+          : undefined,
+    },
+    { id: 'receipts', label: 'Receipts', icon: <Package size={17} /> },
+    { id: 'budgets', label: 'Budgets & Plans', icon: <PiggyBank size={17} /> },
+    { id: 'credit', label: 'Credit & Wealth', icon: <CreditCard size={17} /> },
+    { id: 'vault', label: 'Vault & Share', icon: <ShieldCheck size={17} /> },
+  ];
+
+  const triggerQuickInstall = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    setInstallPrompt(null);
+  };
+
+  return (
+    <div>
+      {/* Mobile Header */}
+      <div className="mobile-topbar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+          <div className="brand-icon" style={{ width: 30, height: 30 }}>
+            <Droplets size={16} />
+          </div>
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 15 }}>Liquid Money</div>
+            {auth.currentUser && (
+              <div style={{ fontSize: 11, color: '#10b981' }}>@{auth.currentUser.username}</div>
+            )}
+          </div>
+        </div>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+        >
+          {mobileMenuOpen ? <X size={16} /> : <Menu size={16} />} Vault
+        </button>
+      </div>
+
+      <div className="app-shell">
+        {/* Clean 6-Pillar Sidebar */}
+        <aside className={`sidebar ${mobileMenuOpen ? 'mobile-open' : ''}`}>
+          <div className="brand">
+            <div className="brand-icon">
+              <Droplets size={20} />
+            </div>
+            <div>
+              <div className="brand-name">Liquid Money</div>
+              <div className="brand-sub">
+                {auth.currentUser ? `@${auth.currentUser.username}` : 'Encrypted Vault'}
+              </div>
+            </div>
+          </div>
+
+          <nav style={{ flex: 1 }}>
+            <div className="nav-section-label">Workspace</div>
+            <div className="nav-list">
+              {pillars.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`nav-btn ${pillar === item.id ? 'active' : ''}`}
+                  onClick={() => {
+                    setPillar(item.id);
+                    setMobileMenuOpen(false);
+                  }}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                  {item.badge && <span className="nav-badge">{item.badge}</span>}
+                </button>
+              ))}
+            </div>
+          </nav>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {installPrompt && (
+              <button
+                type="button"
+                className="btn btn-emerald btn-sm"
+                style={{ justifyContent: 'center', width: '100%' }}
+                onClick={triggerQuickInstall}
+              >
+                <Download size={14} /> Install App
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn"
+              style={{ justifyContent: 'center', width: '100%' }}
+              onClick={handleLock}
+            >
+              <Lock size={14} /> Lock Vault
+            </button>
+          </div>
+        </aside>
+
+        <main className="main-area">
+          {!overview ? (
+            <div style={{ color: 'var(--text-muted)', padding: 30 }}>Loading vault data...</div>
+          ) : (
+            <>
+              {/* PILLAR 1: OVERVIEW */}
+              {pillar === 'overview' && (
+                <OverviewView
+                  data={overview}
+                  includeIsolated={includeIsolated}
+                  onToggleIsolated={setIncludeIsolated}
+                  onNavigate={navigateTo}
+                  onRefresh={loadOverview}
+                />
+              )}
+
+              {/* PILLAR 2: TRANSACTIONS (Ledger | By Store | Fuzzy Cleanup | Tax & Reports) */}
+              {pillar === 'transactions' && (
+                <div>
+                  <div style={{ marginBottom: 18 }}>
+                    <div className="segmented">
+                      <button
+                        type="button"
+                        className={txSub === 'ledger' ? 'active' : ''}
+                        onClick={() => setTxSub('ledger')}
+                      >
+                        Ledger
+                      </button>
+                      <button
+                        type="button"
+                        className={txSub === 'stores' ? 'active' : ''}
+                        onClick={() => setTxSub('stores')}
+                      >
+                        By Store Name
+                      </button>
+                      <button
+                        type="button"
+                        className={txSub === 'fuzzy' ? 'active' : ''}
+                        onClick={() => setTxSub('fuzzy')}
+                      >
+                        Fuzzy Cleanup
+                      </button>
+                      <button
+                        type="button"
+                        className={txSub === 'tax' ? 'active' : ''}
+                        onClick={() => setTxSub('tax')}
+                      >
+                        Tax &amp; Cash Tips
+                      </button>
+                    </div>
+                  </div>
+                  {txSub === 'ledger' && (
+                    <TransactionsView
+                      accounts={overview.netWorth.accounts}
+                      onDataChanged={loadOverview}
+                    />
+                  )}
+                  {txSub === 'stores' && <StoresView onDataChanged={loadOverview} />}
+                  {txSub === 'fuzzy' && <FuzzyStudioView onDataChanged={loadOverview} />}
+                  {txSub === 'tax' && <TaxReportsView onDataChanged={loadOverview} />}
+                </div>
+              )}
+
+              {/* PILLAR 3: RECEIPTS (Amazon & Multi-Retailer) */}
+              {pillar === 'receipts' && <AmazonView onDataChanged={loadOverview} />}
+
+              {/* PILLAR 4: BUDGETS & PLANS (Can I Afford This? | Spending Cycles | Recurring | Budgets & Funds) */}
+              {pillar === 'budgets' && (
+                <div>
+                  <div style={{ marginBottom: 18 }}>
+                    <div className="segmented" style={{ flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className={budgetSub === 'afford' ? 'active' : ''}
+                        onClick={() => setBudgetSub('afford')}
+                      >
+                        Can I Afford This?
+                      </button>
+                      <button
+                        type="button"
+                        className={budgetSub === 'cycles' ? 'active' : ''}
+                        onClick={() => setBudgetSub('cycles')}
+                      >
+                        Spending Cycles
+                      </button>
+                      <button
+                        type="button"
+                        className={budgetSub === 'recurring' ? 'active' : ''}
+                        onClick={() => setBudgetSub('recurring')}
+                      >
+                        Bills &amp; Recurring
+                      </button>
+                      <button
+                        type="button"
+                        className={budgetSub === 'budgets' ? 'active' : ''}
+                        onClick={() => setBudgetSub('budgets')}
+                      >
+                        Budgets & Sinking Funds
+                      </button>
+                    </div>
+                  </div>
+                  {budgetSub === 'afford' && (
+                    <AffordabilityPlannerView
+                      accounts={overview.netWorth.accounts}
+                      onDataChanged={loadOverview}
+                      onNavigate={navigateTo}
+                    />
+                  )}
+                  {budgetSub === 'cycles' && <SpendingCyclesView onDataChanged={loadOverview} />}
+                  {budgetSub === 'recurring' && (
+                    <RecurringView
+                      accounts={overview.netWorth.accounts}
+                      onDataChanged={loadOverview}
+                    />
+                  )}
+                  {budgetSub === 'budgets' && <BudgetsFundsView onDataChanged={loadOverview} />}
+                </div>
+              )}
+
+              {/* PILLAR 5: CREDIT & WEALTH */}
+              {pillar === 'credit' && (
+                <div>
+                  <div style={{ marginBottom: 18 }}>
+                    <div className="segmented" style={{ flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className={creditSub === 'debt' ? 'active' : ''}
+                        onClick={() => setCreditSub('debt')}
+                      >
+                        Debt & Payoff
+                      </button>
+                      <button
+                        type="button"
+                        className={creditSub === 'advisor' ? 'active' : ''}
+                        onClick={() => setCreditSub('advisor')}
+                      >
+                        BT & Plan Advisor
+                      </button>
+                      <button
+                        type="button"
+                        className={creditSub === 'optimizer' ? 'active' : ''}
+                        onClick={() => setCreditSub('optimizer')}
+                      >
+                        Rewards, Cycles & 0% Promos
+                      </button>
+                      <button
+                        type="button"
+                        className={creditSub === 'scores' ? 'active' : ''}
+                        onClick={() => setCreditSub('scores')}
+                      >
+                        Free Credit Scores
+                      </button>
+                      <button
+                        type="button"
+                        className={creditSub === 'networth' ? 'active' : ''}
+                        onClick={() => setCreditSub('networth')}
+                      >
+                        Net Worth
+                      </button>
+                    </div>
+                  </div>
+                  {creditSub === 'debt' && <DebtView />}
+                  {creditSub === 'advisor' && (
+                    <TransferPlanAdvisorView
+                      onDataChanged={loadOverview}
+                      onNavigate={navigateTo}
+                    />
+                  )}
+                  {creditSub === 'optimizer' && (
+                    <CardsOptimizerView
+                      rewards={overview.rewards}
+                      cycles={overview.statementCycles}
+                      promoAlerts={overview.promoAlerts}
+                    />
+                  )}
+                  {creditSub === 'scores' && <CreditScoreView />}
+                  {creditSub === 'networth' && (
+                    <NetWorthView netWorth={overview.netWorth} onDataChanged={loadOverview} />
+                  )}
+                </div>
+              )}
+
+              {/* PILLAR 6: VAULT & SHARE (Connect | Security & Backups | Phone App & Share) */}
+              {pillar === 'vault' && (
+                <div>
+                  <div style={{ marginBottom: 18 }}>
+                    <div className="segmented">
+                      <button
+                        type="button"
+                        className={vaultSub === 'connect' ? 'active' : ''}
+                        onClick={() => setVaultSub('connect')}
+                      >
+                        Connect Accounts
+                      </button>
+                      <button
+                        type="button"
+                        className={vaultSub === 'security' ? 'active' : ''}
+                        onClick={() => setVaultSub('security')}
+                      >
+                        Security & Backups
+                      </button>
+                      <button
+                        type="button"
+                        className={vaultSub === 'share' ? 'active' : ''}
+                        onClick={() => setVaultSub('share')}
+                      >
+                        Phone App & Share
+                      </button>
+                    </div>
+                  </div>
+                  {vaultSub === 'connect' && (
+                    <ConnectView
+                      accounts={overview.netWorth.accounts}
+                      onDataChanged={loadOverview}
+                      onNavigate={navigateTo}
+                    />
+                  )}
+                  {vaultSub === 'security' && (
+                    <SecurityView
+                      username={auth.currentUser?.username || 'personal'}
+                      onLock={handleLock}
+                      onDataChanged={loadOverview}
+                    />
+                  )}
+                  {vaultSub === 'share' && <ShareInstallView />}
+                </div>
+              )}
+            </>
+          )}
+        </main>
+      </div>
+
+      {/* Focused 5-Tab Native-Style Mobile Bottom Bar */}
+      <nav className="mobile-nav">
+        <button type="button" className={pillar === 'overview' ? 'active' : ''} onClick={() => setPillar('overview')}>
+          <LayoutDashboard size={19} />
+          <span>Overview</span>
+        </button>
+        <button type="button" className={pillar === 'transactions' ? 'active' : ''} onClick={() => setPillar('transactions')}>
+          <Receipt size={19} />
+          <span>Ledger</span>
+        </button>
+        <button type="button" className={pillar === 'receipts' ? 'active' : ''} onClick={() => setPillar('receipts')}>
+          <Package size={19} />
+          <span>Receipts</span>
+        </button>
+        <button type="button" className={pillar === 'budgets' ? 'active' : ''} onClick={() => setPillar('budgets')}>
+          <PiggyBank size={19} />
+          <span>Budgets</span>
+        </button>
+        <button type="button" className={pillar === 'credit' ? 'active' : ''} onClick={() => setPillar('credit')}>
+          <CreditCard size={19} />
+          <span>Credit</span>
+        </button>
+      </nav>
+    </div>
+  );
+}

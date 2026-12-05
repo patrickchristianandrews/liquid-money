@@ -1,0 +1,11 @@
+node_modules/
+client/node_modules/
+dist/
+client/dist/
+dist-static/
+data/
+.env
+*.db
+*.db-wal
+*.db-shm
+*.vlvault

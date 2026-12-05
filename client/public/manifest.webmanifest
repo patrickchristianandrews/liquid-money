@@ -1,0 +1,19 @@
+{
+  "name": "Liquid Money — Encrypted Personal Finance",
+  "short_name": "Liquid Money",
+  "description": "Because money is constantly flowing. Private, encrypted personal finance for individuals or isolated multi-user vaults.",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0b0f17",
+  "theme_color": "#0b0f17",
+  "categories": ["finance", "productivity"],
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "name": "vaultledger",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local-first, encrypted personal finance app with Plaid/SimpleFIN/CSV sync, store grouping, fuzzy matching, Amazon item reconciliation, debt payoff & net worth tracking.",
+  "type": "module",
+  "scripts": {
+    "dev:server": "tsx watch server/index.ts",
+    "dev:client": "npm --prefix client run dev",
+    "build:client": "npm --prefix client run build",
+    "build:static": "npm --prefix client run build:static",
+    "build:server": "tsc -p tsconfig.json",
+    "build": "npm run build:client && npm run build:server",
+    "start": "node dist/server/index.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json && npm --prefix client run typecheck"
+  },
+  "dependencies": {
+    "cookie-parser": "^1.4.7",
+    "express": "^5.1.0",
+    "helmet": "^8.1.0"
+  },
+  "devDependencies": {
+    "@types/cookie-parser": "^1.4.8",
+    "@types/express": "^5.0.1",
+    "@types/node": "^22.15.0",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3"
+  }
+}

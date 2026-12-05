@@ -1,0 +1,949 @@
+import React, { useState } from 'react';
+import {
+  TrendingUp,
+  CreditCard,
+  Wallet,
+  Sparkles,
+  Maximize2,
+  Minimize2,
+  ChevronDown,
+  ChevronUp,
+  CalendarClock,
+  Store,
+  AlertTriangle,
+  CheckCircle2,
+  Info,
+  Package,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react';
+import { api } from '../api';
+import { fmtMoney, type OverviewResponse } from '../types';
+import { NetWorthChart } from './NetWorthChart';
+
+interface Props {
+  data: OverviewResponse;
+  includeIsolated: boolean;
+  onToggleIsolated: (val: boolean) => void;
+  onNavigate: (tab: string) => void;
+  onRefresh: () => void;
+}
+
+type PanelId =
+  | 'networth'
+  | 'accounts'
+  | 'categories'
+  | 'stores'
+  | 'insights'
+  | 'isolated'
+  | 'recurring';
+
+export const OverviewView: React.FC<Props> = ({
+  data,
+  includeIsolated,
+  onToggleIsolated,
+  onNavigate,
+  onRefresh,
+}) => {
+  // Expandable dashboard state: compact vs expanded mode + per-panel collapse & wide-span expand
+  const [dashboardMode, setDashboardMode] = useState<'compact' | 'expanded'>('compact');
+  const [collapsed, setCollapsed] = useState<Record<PanelId, boolean>>({
+    networth: false,
+    accounts: false,
+    categories: false,
+    stores: false,
+    insights: false,
+    isolated: false,
+    recurring: false,
+  });
+  const [widePanels, setWidePanels] = useState<Record<PanelId, boolean>>({
+    networth: false,
+    accounts: false,
+    categories: false,
+    stores: false,
+    insights: false,
+    isolated: true,
+    recurring: true,
+  });
+
+  const toggleCollapse = (id: PanelId) =>
+    setCollapsed((prev) => ({ ...prev, [id]: !prev[id] }));
+  const toggleWide = (id: PanelId) =>
+    setWidePanels((prev) => ({ ...prev, [id]: !prev[id] }));
+
+  const applyDashboardMode = (mode: 'compact' | 'expanded') => {
+    setDashboardMode(mode);
+    if (mode === 'expanded') {
+      setCollapsed({
+        networth: false,
+        accounts: false,
+        categories: false,
+        stores: false,
+        insights: false,
+        isolated: false,
+        recurring: false,
+      });
+      setWidePanels({
+        networth: true,
+        accounts: true,
+        categories: false,
+        stores: false,
+        insights: true,
+        isolated: true,
+        recurring: true,
+      });
+    } else {
+      setCollapsed({
+        networth: false,
+        accounts: false,
+        categories: false,
+        stores: false,
+        insights: false,
+        isolated: false,
+        recurring: true,
+      });
+      setWidePanels({
+        networth: false,
+        accounts: false,
+        categories: false,
+        stores: false,
+        insights: false,
+        isolated: true,
+        recurring: true,
+      });
+    }
+  };
+
+  const [clearingDemo, setClearingDemo] = useState(false);
+
+  const handleClearDemo = async (mode: 'demo_only' | 'all') => {
+    setClearingDemo(true);
+    try {
+      await api('/connectors/demo/clear', {
+        method: 'POST',
+        body: JSON.stringify({ mode }),
+      });
+      onRefresh();
+    } finally {
+      setClearingDemo(false);
+    }
+  };
+
+  const {
+    netWorth,
+    debt,
+    insights,
+    promoAlerts = [],
+    priceCreep = [],
+    rewards,
+    cycleAnalytics,
+    billReminders,
+    hasDemoData,
+  } = data;
+
+  const PanelControls: React.FC<{ id: PanelId }> = ({ id }) => (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+      <button
+        type="button"
+        className="btn btn-ghost btn-sm"
+        title={widePanels[id] ? 'Restore standard width' : 'Expand panel full width'}
+        onClick={() => toggleWide(id)}
+      >
+        {widePanels[id] ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+      </button>
+      <button
+        type="button"
+        className="btn btn-ghost btn-sm"
+        title={collapsed[id] ? 'Expand section' : 'Collapse section'}
+        onClick={() => toggleCollapse(id)}
+      >
+        {collapsed[id] ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+      </button>
+    </div>
+  );
+
+  return (
+    <div>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Financial Overview</h1>
+          <p className="page-subtitle">
+            Net worth, credit card debt, account-tagged spend, and automated insights — expand any
+            panel for deeper detail.
+          </p>
+        </div>
+
+        <div className="toolbar">
+          <div className="segmented" title="Switch between compact and expanded dashboard layouts">
+            <button
+              type="button"
+              className={dashboardMode === 'compact' ? 'active' : ''}
+              onClick={() => applyDashboardMode('compact')}
+            >
+              Compact
+            </button>
+            <button
+              type="button"
+              className={dashboardMode === 'expanded' ? 'active' : ''}
+              onClick={() => applyDashboardMode('expanded')}
+            >
+              Expanded View
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className={`btn btn-sm ${includeIsolated ? 'btn-primary' : ''}`}
+            onClick={() => onToggleIsolated(!includeIsolated)}
+            title="Include or exclude isolated/planned payment-plan purchases from everyday spending metrics"
+          >
+            <CalendarClock size={14} />
+            {includeIsolated ? 'Isolated: Included' : 'Isolated: Excluded'}
+          </button>
+
+          <button type="button" className="btn btn-sm" onClick={onRefresh}>
+            <RefreshCw size={14} /> Refresh
+          </button>
+        </div>
+      </div>
+
+      {/* Sample Data Banner — 1-Click Clear to Start Setting Up Your Real Finances */}
+      {hasDemoData && (
+        <div
+          className="alert-banner alert-violet"
+          style={{
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 12,
+            marginBottom: 16,
+          }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
+            <Sparkles size={16} />
+            <span>
+              <strong>Sample Profile Active:</strong> Exploring how Liquid Money works? Clear the
+              example data in one click whenever you&apos;re ready to set up your real accounts.
+            </span>
+          </span>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={clearingDemo}
+              onClick={() => handleClearDemo('demo_only')}
+            >
+              <Trash2 size={13} /> {clearingDemo ? 'Clearing...' : 'Clear Sample Data'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={clearingDemo}
+              onClick={async () => {
+                await handleClearDemo('all');
+                onNavigate('connect');
+              }}
+            >
+              Start Blank &amp; Connect Accounts →
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Active Custom Spending Cycle Bar — Projected Income, Cycle Spend & Spend Left (/day) */}
+      {cycleAnalytics && (() => {
+        const cp = cycleAnalytics.currentPeriod;
+        const projInc = cp.projectedCycleIncome ?? cp.income;
+        const projIncDay = cp.projectedIncomePerDay ?? 0;
+        const budDay = cp.budgetedSpendPerDay ?? 0;
+        const spendLeft = cp.currentSpendLeft ?? 0;
+        const remDay = cp.remainingSpendPerDay ?? 0;
+        const paceDiff = cp.dailySpendVsBudget ?? 0;
+        const overPace = budDay > 0 && paceDiff > 0;
+        return (
+          <div
+            className="card"
+            style={{
+              marginBottom: 16,
+              padding: '14px 16px',
+              borderColor: 'rgba(99, 102, 241, 0.3)',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                marginBottom: 12,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 13 }}>
+                <span className="pill pill-fuzzy">
+                  <CalendarClock size={12} /> {cycleAnalytics.activeCycle.name}
+                </span>
+                <span className="mono" style={{ color: 'var(--text-muted)', fontSize: 12 }}>
+                  {cp.start} → {cp.end} · Day {cp.daysElapsed}/{cp.daysTotal} ({cp.daysRemaining}d left)
+                </span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => onNavigate('cycles')}
+              >
+                Daily Breakdown &amp; Cycles →
+              </button>
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))',
+                gap: 10,
+              }}
+            >
+              <div style={{ padding: '9px 12px', borderRadius: 9, background: 'var(--bg-subtle)' }}>
+                <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Projected Cycle Income</div>
+                <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6, marginTop: 2 }}>
+                  <strong className="mono" style={{ fontSize: 16, color: '#34d399' }}>
+                    {fmtMoney(projInc)}
+                  </strong>
+                  <span className="mono" style={{ fontSize: 12, color: '#34d399' }}>
+                    {fmtMoney(projIncDay)}/day
+                  </span>
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                  Logged: {fmtMoney(cp.income)}
+                </div>
+              </div>
+
+              <div style={{ padding: '9px 12px', borderRadius: 9, background: 'var(--bg-subtle)' }}>
+                <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Projected Cycle Spend</div>
+                <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6, marginTop: 2 }}>
+                  <strong className="mono" style={{ fontSize: 16, color: overPace ? '#fda4af' : '#fbbf24' }}>
+                    {fmtMoney(cp.projectedEndOfCycleSpend)}
+                  </strong>
+                  <span className="mono" style={{ fontSize: 12, color: overPace ? '#fda4af' : '#34d399' }}>
+                    {fmtMoney(cp.dailyBurnRate)}/day
+                  </span>
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                  Spent so far: {fmtMoney(cp.netSpend)}
+                </div>
+              </div>
+
+              <div style={{ padding: '9px 12px', borderRadius: 9, background: 'var(--bg-subtle)' }}>
+                <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Daily Pace vs. Budgeted</div>
+                <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6, marginTop: 2 }}>
+                  <strong className="mono" style={{ fontSize: 16, color: overPace ? '#fda4af' : '#34d399' }}>
+                    {fmtMoney(cp.dailyBurnRate)}/d
+                  </strong>
+                  <span className="mono" style={{ fontSize: 12, color: '#a5b4fc' }}>
+                    vs {fmtMoney(budDay)}/d
+                  </span>
+                </div>
+                <div style={{ fontSize: 11, color: overPace ? '#fda4af' : '#34d399', marginTop: 2 }}>
+                  {budDay > 0
+                    ? paceDiff <= 0
+                      ? `${fmtMoney(Math.abs(paceDiff))}/day under budget`
+                      : `+${fmtMoney(paceDiff)}/day over budget`
+                    : 'Set budgets for daily target'}
+                </div>
+              </div>
+
+              <div style={{ padding: '9px 12px', borderRadius: 9, background: 'var(--bg-subtle)' }}>
+                <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Current Spend Left</div>
+                <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6, marginTop: 2 }}>
+                  <strong className="mono" style={{ fontSize: 16, color: spendLeft >= 0 ? '#38bdf8' : '#fda4af' }}>
+                    {fmtMoney(spendLeft)}
+                  </strong>
+                  <span className="mono" style={{ fontSize: 12, color: spendLeft >= 0 ? '#38bdf8' : '#fda4af' }}>
+                    {fmtMoney(remDay)}/day
+                  </span>
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                  {cp.daysRemaining > 0
+                    ? `Across ${cp.daysRemaining} remaining day${cp.daysRemaining === 1 ? '' : 's'}`
+                    : 'Final day of cycle'}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Alert Ribbon: Upcoming Bills Due, Urgent 0% APR Promos, Price Creep, Missed Rewards */}
+      {((billReminders && (billReminders.overdueCount > 0 || billReminders.dueWithin7DaysCount > 0)) ||
+        promoAlerts.some((p) => p.urgency === 'critical') ||
+        priceCreep.length > 0 ||
+        (rewards && rewards.annualizedMissedRewards >= 20)) && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 16 }}>
+          {billReminders && (billReminders.overdueCount > 0 || billReminders.dueWithin7DaysCount > 0) && (
+            <button
+              type="button"
+              className={`alert-banner ${billReminders.overdueCount > 0 ? 'alert-error' : 'alert-violet'}`}
+              style={{ margin: 0, cursor: 'pointer', flex: '1 1 280px', textAlign: 'left' }}
+              onClick={() => onNavigate('recurring')}
+            >
+              <CalendarClock size={15} />
+              <span>
+                <strong>
+                  {billReminders.overdueCount > 0
+                    ? `${billReminders.overdueCount} Overdue Bill${billReminders.overdueCount > 1 ? 's' : ''}`
+                    : `${billReminders.dueWithin7DaysCount} Bill${billReminders.dueWithin7DaysCount > 1 ? 's' : ''} Due in 7 Days`}
+                  :
+                </strong>{' '}
+                <strong className="mono">{fmtMoney(billReminders.dueWithin7DaysTotal)}</strong> total
+                {billReminders.nextUrgentBill && (
+                  <>
+                    {' '}
+                    · Next: <strong>{billReminders.nextUrgentBill.name}</strong> (
+                    {fmtMoney(billReminders.nextUrgentBill.amount)}{' '}
+                    {billReminders.nextUrgentBill.daysUntilDue < 0
+                      ? `${Math.abs(billReminders.nextUrgentBill.daysUntilDue)}d overdue`
+                      : billReminders.nextUrgentBill.daysUntilDue === 0
+                        ? 'due today'
+                        : `in ${billReminders.nextUrgentBill.daysUntilDue}d`}
+                    )
+                  </>
+                )}
+              </span>
+            </button>
+          )}
+          {promoAlerts
+            .filter((p) => p.urgency === 'critical')
+            .map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className="alert-banner alert-error"
+                style={{ margin: 0, cursor: 'pointer', flex: '1 1 260px', textAlign: 'left' }}
+                onClick={() => onNavigate('optimizer')}
+              >
+                <AlertTriangle size={15} />
+                <span>
+                  <strong>0% Promo Expiring in {p.daysUntilPromoEnd}d:</strong> {p.store_name} — pay{' '}
+                  <strong className="mono">{fmtMoney(p.requiredMonthlyToBeatPromo)}/mo</strong> to avoid ~
+                  {fmtMoney(p.deferredInterestRisk)} deferred interest.
+                </span>
+              </button>
+            ))}
+          {priceCreep.slice(0, 1).map((pc) => (
+            <button
+              key={pc.storeName}
+              type="button"
+              className="alert-banner alert-violet"
+              style={{ margin: 0, cursor: 'pointer', flex: '1 1 260px', textAlign: 'left' }}
+              onClick={() => onNavigate('recurring')}
+            >
+              <AlertTriangle size={15} />
+              <span>
+                <strong>Subscription Price Creep:</strong> {pc.storeName} rose from{' '}
+                {fmtMoney(pc.previousAmount)} → {fmtMoney(pc.latestAmount)} (+{pc.pctIncrease}% / +
+                {fmtMoney(pc.annualImpact)}/yr).
+              </span>
+            </button>
+          ))}
+          {rewards && rewards.annualizedMissedRewards >= 20 && (
+            <button
+              type="button"
+              className="alert-banner alert-success"
+              style={{ margin: 0, cursor: 'pointer', flex: '1 1 260px', textAlign: 'left' }}
+              onClick={() => onNavigate('optimizer')}
+            >
+              <Sparkles size={15} />
+              <span>
+                <strong>Card Rewards Opportunity:</strong> Earn{' '}
+                <strong className="mono">+{fmtMoney(rewards.annualizedMissedRewards)}/yr</strong> by
+                swapping cards on {rewards.opportunities.length} category(s).
+              </span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Top KPI Strip */}
+      <div className="kpi-grid">
+        <div className="kpi-card">
+          <div className="kpi-label">
+            <span>Net Worth</span>
+            <TrendingUp size={15} color="#10b981" />
+          </div>
+          <div className="kpi-value mono" style={{ color: netWorth.netWorth >= 0 ? '#34d399' : '#fda4af' }}>
+            {fmtMoney(netWorth.netWorth)}
+          </div>
+          <div className="kpi-sub">
+            Assets {fmtMoney(netWorth.totalAssets)} − Debt {fmtMoney(netWorth.totalLiabilities)}
+          </div>
+        </div>
+
+        <div className="kpi-card">
+          <div className="kpi-label">
+            <span>Credit Card Debt</span>
+            <CreditCard size={15} color="#f59e0b" />
+          </div>
+          <div className="kpi-value mono" style={{ color: '#fbbf24' }}>
+            {fmtMoney(netWorth.creditCardDebt)}
+          </div>
+          <div className="kpi-sub">
+            {debt.overallUtilization}% of {fmtMoney(debt.totalCreditLimit)} limit · ~
+            {fmtMoney(debt.monthlyInterestBurn)}/mo est. interest
+          </div>
+        </div>
+
+        <div className="kpi-card">
+          <div className="kpi-label">
+            <span>Net Everyday Spend</span>
+            <Wallet size={15} color="#818cf8" />
+          </div>
+          <div className="kpi-value mono">{fmtMoney(insights.totalSpending)}</div>
+          <div className="kpi-sub">
+            Debits {fmtMoney(insights.totalDebits)} ·{' '}
+            <span style={{ color: '#34d399' }}>Credits +{fmtMoney(insights.totalCredits)}</span>
+          </div>
+        </div>
+
+        <div className="kpi-card">
+          <div className="kpi-label">
+            <span>Isolated / Planned Plans</span>
+            <CalendarClock size={15} color="#c084fc" />
+          </div>
+          <div className="kpi-value mono" style={{ color: '#d8b4fe' }}>
+            {fmtMoney(insights.isolatedSummary.total)}
+          </div>
+          <div className="kpi-sub">
+            {insights.isolatedSummary.count} isolated purchase(s) ·{' '}
+            {includeIsolated ? 'counted above' : 'ring-fenced from spend'}
+          </div>
+        </div>
+      </div>
+
+      {/* Expandable Modular Dashboard Grid */}
+      <div className="dashboard-grid">
+        {/* 1. Net Worth Trend */}
+        <section className={`card ${widePanels.networth ? 'card-expanded-span' : ''}`}>
+          <div className="card-header">
+            <div className="card-title">
+              <TrendingUp size={16} color="#10b981" /> Net Worth Trajectory
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => onNavigate('networth')}
+              >
+                Details
+              </button>
+              <PanelControls id="networth" />
+            </div>
+          </div>
+
+          {!collapsed.networth && (
+            <>
+              <NetWorthChart netWorth={netWorth} expanded={widePanels.networth} />
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(3, 1fr)',
+                  gap: 10,
+                  marginTop: 12,
+                  paddingTop: 12,
+                  borderTop: '1px solid var(--border)',
+                  fontSize: 12.5,
+                }}
+              >
+                <div>
+                  <span style={{ color: 'var(--text-dim)', display: 'block' }}>Liquid Cash</span>
+                  <strong className="mono">{fmtMoney(netWorth.liquidCash)}</strong>
+                </div>
+                <div>
+                  <span style={{ color: 'var(--text-dim)', display: 'block' }}>Investments</span>
+                  <strong className="mono">{fmtMoney(netWorth.investments)}</strong>
+                </div>
+                <div>
+                  <span style={{ color: 'var(--text-dim)', display: 'block' }}>Total Loans</span>
+                  <strong className="mono" style={{ color: '#fda4af' }}>
+                    {fmtMoney(netWorth.loansDebt)}
+                  </strong>
+                </div>
+              </div>
+            </>
+          )}
+        </section>
+
+        {/* 2. Spending by Credit Card / Account (Credits vs Debits) */}
+        <section className={`card ${widePanels.accounts ? 'card-expanded-span' : ''}`}>
+          <div className="card-header">
+            <div className="card-title">
+              <CreditCard size={16} color="#6366f1" /> Spend & Credits by Card / Account
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => onNavigate('transactions')}
+              >
+                Ledger
+              </button>
+              <PanelControls id="accounts" />
+            </div>
+          </div>
+
+          {!collapsed.accounts && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
+              {insights.spendByAccount.map((a) => {
+                const maxNet = Math.max(...insights.spendByAccount.map((x) => Math.abs(x.net)), 1);
+                const pct = Math.min(100, (Math.max(0, a.net) / maxNet) * 100);
+                return (
+                  <div key={a.accountId}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        marginBottom: 4,
+                        fontSize: 13,
+                      }}
+                    >
+                      <span className="account-tag">
+                        <span className="account-dot" style={{ background: a.color }} />
+                        {a.accountName} {a.mask ? `••${a.mask}` : ''}
+                      </span>
+                      <span className="mono" style={{ fontWeight: 600 }}>
+                        {fmtMoney(a.net)}
+                        {a.credits > 0 && (
+                          <span style={{ color: '#34d399', fontSize: 11.5, marginLeft: 8 }}>
+                            (−{fmtMoney(a.credits)} cr)
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                    <div className="bar-track" style={{ height: 6 }}>
+                      <div className="bar-fill" style={{ width: `${pct}%`, background: a.color }} />
+                    </div>
+                  </div>
+                );
+              })}
+              {insights.spendByAccount.length === 0 && (
+                <p style={{ color: 'var(--text-muted)', fontSize: 13 }}>No spending recorded yet.</p>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* 3. True Spending Categories (Amazon Item-Unpacked) */}
+        <section className={`card ${widePanels.categories ? 'card-expanded-span' : ''}`}>
+          <div className="card-header">
+            <div className="card-title">
+              <Package size={16} color="#f59e0b" /> True Categories (Amazon-Unpacked)
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => onNavigate('amazon')}
+              >
+                Amazon Items
+              </button>
+              <PanelControls id="categories" />
+            </div>
+          </div>
+
+          {!collapsed.categories && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {insights.trueCategories.slice(0, widePanels.categories ? 12 : 7).map((c, idx) => {
+                const palette = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#06b6d4', '#a855f7', '#3b82f6'];
+                return (
+                  <div key={c.category}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        fontSize: 13,
+                        marginBottom: 4,
+                      }}
+                    >
+                      <span>{c.category}</span>
+                      <span className="mono">
+                        {fmtMoney(c.amount)}{' '}
+                        <span style={{ color: 'var(--text-dim)', fontSize: 11.5 }}>({c.pct}%)</span>
+                      </span>
+                    </div>
+                    <div className="bar-track" style={{ height: 6 }}>
+                      <div
+                        className="bar-fill"
+                        style={{
+                          width: `${Math.min(100, c.pct * 2.2)}%`,
+                          background: palette[idx % palette.length],
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* 4. Top Stores */}
+        <section className={`card ${widePanels.stores ? 'card-expanded-span' : ''}`}>
+          <div className="card-header">
+            <div className="card-title">
+              <Store size={16} color="#06b6d4" /> Top Stores (Net of Refunds)
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => onNavigate('stores')}
+              >
+                All Stores
+              </button>
+              <PanelControls id="stores" />
+            </div>
+          </div>
+
+          {!collapsed.stores && (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Store</th>
+                    <th>Visits</th>
+                    <th style={{ textAlign: 'right' }}>Net Spend</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {insights.topStores.slice(0, widePanels.stores ? 8 : 6).map((s) => (
+                    <tr key={s.storeName}>
+                      <td>
+                        <strong>{s.storeName}</strong>
+                        {s.credits > 0 && (
+                          <span className="pill pill-credit" style={{ marginLeft: 8 }}>
+                            +{fmtMoney(s.credits)} refund
+                          </span>
+                        )}
+                      </td>
+                      <td style={{ color: 'var(--text-muted)' }}>
+                        {s.count} · avg {fmtMoney(s.avg)}
+                      </td>
+                      <td className="mono" style={{ textAlign: 'right', fontWeight: 600 }}>
+                        {fmtMoney(s.total)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        {/* 5. Isolated / Planned Purchases & Payment Plans */}
+        {insights.isolatedSummary.count > 0 && (
+          <section className={`card ${widePanels.isolated ? 'card-expanded-span' : ''}`}>
+            <div className="card-header">
+              <div className="card-title">
+                <CalendarClock size={16} color="#c084fc" /> Isolated Planned Purchases & Payment Plans
+                <span className="pill pill-isolated">{insights.isolatedSummary.count} isolated</span>
+              </div>
+              <PanelControls id="isolated" />
+            </div>
+
+            {!collapsed.isolated && (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th>Store & Plan Label</th>
+                      <th>Account / Card</th>
+                      <th>Plan Progress</th>
+                      <th style={{ textAlign: 'right' }}>Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {insights.isolatedSummary.items.map((it) => {
+                      const pct =
+                        it.plan_total_months && it.plan_current_month
+                          ? Math.min(100, Math.round((it.plan_current_month / it.plan_total_months) * 100))
+                          : null;
+                      return (
+                        <tr key={it.id}>
+                          <td className="mono" style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+                            {it.date}
+                          </td>
+                          <td>
+                            <strong>{it.store_name}</strong>
+                            {it.plan_label && (
+                              <div style={{ fontSize: 12, color: '#d8b4fe' }}>{it.plan_label}</div>
+                            )}
+                          </td>
+                          <td>
+                            <span className="account-tag">
+                              <span className="account-dot" style={{ background: it.account_color }} />
+                              {it.account_name} {it.account_mask ? `••${it.account_mask}` : ''}
+                            </span>
+                          </td>
+                          <td style={{ minWidth: 160 }}>
+                            {pct !== null ? (
+                              <div>
+                                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 4 }}>
+                                  Month {it.plan_current_month} of {it.plan_total_months} ·{' '}
+                                  {it.plan_apr ?? 0}% APR
+                                </div>
+                                <div className="bar-track" style={{ height: 6 }}>
+                                  <div
+                                    className="bar-fill"
+                                    style={{ width: `${pct}%`, background: '#a855f7' }}
+                                  />
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="pill pill-isolated">One-off Planned</span>
+                            )}
+                          </td>
+                          <td className="mono" style={{ textAlign: 'right', fontWeight: 600 }}>
+                            {fmtMoney(it.amount)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* 6. Automated Financial Insights */}
+        <section className={`card ${widePanels.insights ? 'card-expanded-span' : ''}`}>
+          <div className="card-header">
+            <div className="card-title">
+              <Sparkles size={16} color="#818cf8" /> Smart Financial Insights
+            </div>
+            <PanelControls id="insights" />
+          </div>
+
+          {!collapsed.insights && (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: widePanels.insights ? 'repeat(auto-fit, minmax(290px, 1fr))' : '1fr',
+                gap: 12,
+              }}
+            >
+              {insights.cards.map((c) => {
+                const icon =
+                  c.severity === 'alert' || c.severity === 'warning' ? (
+                    <AlertTriangle size={16} color={c.severity === 'alert' ? '#f43f5e' : '#f59e0b'} />
+                  ) : c.severity === 'positive' ? (
+                    <CheckCircle2 size={16} color="#10b981" />
+                  ) : (
+                    <Info size={16} color="#6366f1" />
+                  );
+                return (
+                  <div
+                    key={c.id}
+                    style={{
+                      padding: '13px 15px',
+                      borderRadius: 11,
+                      background: 'var(--bg-subtle)',
+                      border: '1px solid var(--border)',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        marginBottom: 6,
+                      }}
+                    >
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          fontSize: 11.5,
+                          fontWeight: 600,
+                          color: 'var(--text-muted)',
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.04em',
+                        }}
+                      >
+                        {icon} {c.tag}
+                      </span>
+                      {c.metric && (
+                        <span className="mono" style={{ fontSize: 12, fontWeight: 600, color: '#e2e8f0' }}>
+                          {c.metric}
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 4 }}>{c.title}</div>
+                    <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{c.summary}</div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* 7. Recurring Subscriptions (Expandable) */}
+        <section className={`card ${widePanels.recurring ? 'card-expanded-span' : ''}`}>
+          <div className="card-header">
+            <div className="card-title">
+              <RefreshCw size={15} color="#10b981" /> Detected Recurring Subscriptions & Bills (
+              {insights.recurring.length})
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => onNavigate('recurring')}
+              >
+                Manage Subscriptions →
+              </button>
+              <PanelControls id="recurring" />
+            </div>
+          </div>
+
+          {!collapsed.recurring && (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Merchant</th>
+                    <th>Occurrences</th>
+                    <th>Last Charge</th>
+                    <th style={{ textAlign: 'right' }}>Monthly Avg</th>
+                    <th style={{ textAlign: 'right' }}>Annualized</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {insights.recurring.map((r) => (
+                    <tr key={r.storeName}>
+                      <td>
+                        <strong>{r.storeName}</strong>
+                      </td>
+                      <td style={{ color: 'var(--text-muted)' }}>{r.occurrences}x</td>
+                      <td className="mono" style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+                        {r.lastDate}
+                      </td>
+                      <td className="mono" style={{ textAlign: 'right' }}>
+                        {fmtMoney(r.amount)}
+                      </td>
+                      <td className="mono" style={{ textAlign: 'right', color: '#fbbf24', fontWeight: 600 }}>
+                        {fmtMoney(r.annualEstimate)}/yr
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+};

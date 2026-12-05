@@ -1,0 +1,12 @@
+{
+  "appVersion": "1.2.0",
+  "rulesVersion": "2026.1",
+  "releasedAt": "2026-12-05",
+  "highlights": [
+    "All 50 U.S. States + DC income tax & state payroll/PFML rates (updatable via tax-tables.json)",
+    "Local/city income tax, Additional Medicare (0.9%), NIIT (3.8%), Capital Gains & Property Tax estimation",
+    "Cash Tips tracker & full-vault tax estimator with explicit Estimate Only notice",
+    "Upcoming Bills Due & Payment Reminders + Full Transaction Editor",
+    "Daily Cycle Breakdown (Projected Income, Spend, Spend Left & Spend/Day vs Budgeted/Day) + Mortgage-amortized Net Worth Forecast"
+  ]
+}
