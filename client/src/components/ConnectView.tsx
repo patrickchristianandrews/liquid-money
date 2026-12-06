@@ -934,17 +934,70 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
         {showAdvanced && (
           <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 14 }}>
             <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0, lineHeight: 1.5 }}>
-              Because Liquid Money has no company server storing your bank logins, automatic bank
-              feeds require an external bridge: <strong>SimpleFIN</strong> is the easiest consumer
-              option ($1.50/mo — add your banks on SimpleFIN&apos;s website and paste 1 code below).
-              <strong> Plaid</strong> is for technical/developer users who have their own Plaid API keys.
+              Want automatic bank feeds that stay connected and refresh every time you reopen the
+              app? Follow the simple numbered steps below.
             </p>
 
-            {/* SimpleFIN (Consumer-friendly 1-code bridge) */}
+            {/* Step 0 (Phone/Serverless PWA Only): Free 1-Minute Relay */}
+            {status?.staticPwaMode && (
+              <div
+                style={{
+                  padding: 14,
+                  borderRadius: 10,
+                  background: 'var(--bg-subtle)',
+                  border: `1px solid ${status.relayUrl ? 'rgba(16, 185, 129, 0.5)' : 'rgba(99, 102, 241, 0.45)'}`,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
+                  <strong style={{ fontSize: 13.5 }}>
+                    Step 0 (Required on Phones Only): Free 1-Minute Relay ($0/mo)
+                  </strong>
+                  <span className={`pill ${status.relayUrl ? 'pill-credit' : 'pill-fuzzy'}`}>
+                    {status.relayUrl ? 'Relay Saved ✓' : 'Needed Before SimpleFIN / Plaid'}
+                  </span>
+                </div>
+                <ol style={{ paddingLeft: 18, fontSize: 12.5, color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 10, lineHeight: 1.45 }}>
+                  <li>
+                    Create a free Cloudflare account at{' '}
+                    <a href="https://dash.cloudflare.com/" target="_blank" rel="noopener noreferrer" style={{ color: '#38bdf8' }}>
+                      dash.cloudflare.com
+                    </a>{' '}
+                    → click <strong>Workers &amp; Pages → Create Worker</strong>.
+                  </li>
+                  <li>
+                    Copy-paste the short relay script from{' '}
+                    <a
+                      href="https://github.com/patrickchristianandrews/liquid-money/blob/main/cloudflare-worker/bank-relay.js"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ color: '#38bdf8' }}
+                    >
+                      bank-relay.js on GitHub
+                    </a>{' '}
+                    → click <strong>Deploy</strong> → copy your <code>https://...workers.dev</code> URL.
+                  </li>
+                  <li>Paste that URL below and tap <strong>Save Relay URL</strong> (it stores zero data and is $0/mo).</li>
+                </ol>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <input
+                    className="input"
+                    style={{ flex: '1 1 240px' }}
+                    placeholder="https://liquid-money-relay.<your-name>.workers.dev"
+                    value={relayUrl}
+                    onChange={(e) => setRelayUrl(e.target.value)}
+                  />
+                  <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={saveRelayUrl}>
+                    Save Relay URL
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Option A: SimpleFIN (Consumer-friendly 1-code bridge) */}
             <div style={{ padding: 14, borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
                 <strong style={{ fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <Link2 size={15} color="#10b981" /> SimpleFIN Bridge ($1.50/mo · Easiest Auto-Sync)
+                  <Link2 size={15} color="#10b981" /> Option A: SimpleFIN Bridge ($1.50/mo · Easiest 1-Code Setup)
                 </strong>
                 {status && status.simplefin.connections.length > 0 && (
                   <button type="button" className="btn btn-sm" disabled={busy} onClick={handleSimpleFinSync}>
@@ -952,6 +1005,11 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
                   </button>
                 )}
               </div>
+              <ol style={{ paddingLeft: 18, fontSize: 12.5, color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 10, lineHeight: 1.45 }}>
+                <li>Tap <strong>1. Add Banks on SimpleFIN</strong> and sign into your banks directly on SimpleFIN&apos;s site.</li>
+                <li>Tap <strong>2. Copy Setup Token</strong> to generate your one-time link code.</li>
+                <li>Paste that code below and tap <strong>Connect SimpleFIN</strong> — your banks stay synced automatically!</li>
+              </ol>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
                 <a
                   href="https://beta-bridge.simplefin.org/"
@@ -960,7 +1018,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
                   className="btn btn-sm"
                   style={{ textDecoration: 'none' }}
                 >
-                  1. Add Your Banks on SimpleFIN <ExternalLink size={12} />
+                  1. Add Banks on SimpleFIN <ExternalLink size={12} />
                 </a>
                 <a
                   href="https://beta-bridge.simplefin.org/simplefin/create"
@@ -976,7 +1034,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
                 <input
                   className="input mono"
                   style={{ flex: '1 1 240px' }}
-                  placeholder="Paste SimpleFIN Setup Token here..."
+                  placeholder="3. Paste SimpleFIN Setup Token here..."
                   value={sfinToken}
                   onChange={(e) => setSfinToken(e.target.value)}
                 />
@@ -1000,80 +1058,58 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
               )}
             </div>
 
-            {/* Optional Phone Relay URL (only in Static PWA mode) */}
-            {status?.staticPwaMode && (
-              <div style={{ padding: 14, borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
-                <strong style={{ fontSize: 13.5, display: 'block', marginBottom: 4 }}>
-                  Phone Bank-Sync Relay URL (Required on Phones for SimpleFIN / Plaid)
-                </strong>
-                <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>
-                  See <code>cloudflare-worker/README.md</code> for the free 1-minute Cloudflare Worker relay.
-                </p>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <input
-                    className="input"
-                    style={{ flex: '1 1 240px' }}
-                    placeholder="https://liquid-money-relay.<your-name>.workers.dev"
-                    value={relayUrl}
-                    onChange={(e) => setRelayUrl(e.target.value)}
-                  />
-                  <button type="button" className="btn btn-sm" disabled={busy} onClick={saveRelayUrl}>
-                    Save Relay URL
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Developer Plaid Keys */}
+            {/* Option B: Plaid Link ($0 Free Trial up to 10 Live Banks) */}
             <div style={{ padding: 14, borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-                <strong style={{ fontSize: 13.5 }}>Developer Option: Bring Your Own Plaid API Keys</strong>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
+                <strong style={{ fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Link2 size={15} color="#818cf8" /> Option B: Plaid Link ($0 Free Trial · Up to 10 Live Banks)
+                </strong>
                 {status && status.plaid.connections.length > 0 && (
                   <button type="button" className="btn btn-sm" disabled={busy} onClick={handlePlaidSync}>
                     <RefreshCw size={13} /> Sync Plaid
                   </button>
                 )}
               </div>
+              <ol style={{ paddingLeft: 18, fontSize: 12.5, color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 10, lineHeight: 1.45 }}>
+                <li>
+                  Sign up at{' '}
+                  <a href="https://dashboard.plaid.com/signup" target="_blank" rel="noopener noreferrer" style={{ color: '#38bdf8' }}>
+                    dashboard.plaid.com/signup
+                  </a>{' '}
+                  and choose the <strong>Free Trial ($0/mo)</strong>. <em>(You do NOT add banks on Plaid&apos;s website — only copy your 2 keys there!)</em>
+                </li>
+                <li>
+                  Open <strong>Plaid Keys Portal</strong> below → copy your <code>client_id</code> and{' '}
+                  <code>Production</code> secret (or <code>Sandbox</code> secret to test) → paste both below and tap <strong>Save Keys</strong>.
+                </li>
+                <li>
+                  Tap the green <strong>Open Bank Login (Plaid Link)</strong> button <strong>right here</strong> — that opens Chase, Citi, BofA, Capital One, Amex, Wells Fargo, etc. to sign in and add your accounts!
+                </li>
+              </ol>
               <div className="form-grid" style={{ marginBottom: 8 }}>
                 <select
                   className="select"
                   value={plaidEnv}
                   onChange={(e) => setPlaidEnv(e.target.value as 'sandbox' | 'production')}
                 >
-                  <option value="production">Production (Free 10-Bank Trial)</option>
-                  <option value="sandbox">Sandbox (Test)</option>
+                  <option value="production">Production ($0 Free Trial — Up to 10 Live Banks)</option>
+                  <option value="sandbox">Sandbox ($0 Free — Test Banks)</option>
                 </select>
                 <input
                   className="input mono"
-                  placeholder={status?.plaid.clientIdPreview || 'Plaid client_id'}
+                  placeholder={status?.plaid.clientIdPreview || 'Paste Plaid client_id'}
                   value={plaidClientId}
                   onChange={(e) => setPlaidClientId(e.target.value)}
                 />
                 <input
                   type="password"
                   className="input mono"
-                  placeholder="Plaid secret"
+                  placeholder="Paste Plaid secret"
                   value={plaidSecret}
                   onChange={(e) => setPlaidSecret(e.target.value)}
                 />
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  disabled={busy || !plaidClientId.trim() || !plaidSecret.trim()}
-                  onClick={savePlaid}
-                >
-                  Save Keys
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-emerald"
-                  disabled={busy || !status?.plaid.configured}
-                  onClick={launchPlaidLink}
-                >
-                  Open Bank Login (Plaid Link)
-                </button>
                 <a
                   href="https://dashboard.plaid.com/developers/keys"
                   target="_blank"
@@ -1081,9 +1117,34 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
                   className="btn btn-sm"
                   style={{ textDecoration: 'none' }}
                 >
-                  Plaid Keys Portal <ExternalLink size={12} />
+                  1. Open Plaid Keys Portal <ExternalLink size={12} />
                 </a>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={busy || !plaidClientId.trim() || !plaidSecret.trim()}
+                  onClick={savePlaid}
+                >
+                  2. Save Keys
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-emerald"
+                  disabled={busy || !status?.plaid.configured}
+                  onClick={launchPlaidLink}
+                >
+                  3. Open Bank Login (Plaid Link)
+                </button>
               </div>
+              {status && status.plaid.connections.length > 0 && (
+                <div style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {status.plaid.connections.map((c) => (
+                    <span key={c.id} className="pill pill-credit">
+                      <CheckCircle2 size={11} /> {c.label}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}

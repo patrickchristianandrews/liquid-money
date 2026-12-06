@@ -1,4 +1,4 @@
-const CACHE = 'liquid-money-shell-v9';
+const CACHE = 'liquid-money-shell-v10';
 const SHELL = ['./', './manifest.webmanifest', './icon.svg', './rules/tax-tables.json', './rules/release.json', './wasm/sql-wasm.wasm'];
 
 self.addEventListener('install', (event) => {
