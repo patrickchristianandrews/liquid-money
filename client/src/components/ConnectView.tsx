@@ -10,6 +10,11 @@ import {
   Plus,
   ShoppingBag,
   Trash2,
+  ChevronDown,
+  ChevronRight,
+  Smartphone,
+  FileSpreadsheet,
+  Wallet,
 } from 'lucide-react';
 import { api } from '../api';
 import type { Account } from '../types';
@@ -21,18 +26,6 @@ declare global {
         token: string;
         onSuccess: (publicToken: string, metadata: { institution?: { name?: string } }) => void;
         onExit?: (err: { display_message?: string; error_message?: string } | null) => void;
-      }) => { open: () => void };
-    };
-    TellerConnect?: {
-      setup: (opts: {
-        applicationId: string;
-        environment?: 'sandbox' | 'development' | 'production';
-        products?: string[];
-        onSuccess: (auth: {
-          accessToken: string;
-          enrollment?: { id?: string; institution?: { name?: string } };
-        }) => void;
-        onExit?: () => void;
       }) => { open: () => void };
     };
   }
@@ -47,13 +40,6 @@ interface Props {
 interface ConnectorStatus {
   staticPwaMode?: boolean;
   relayUrl?: string;
-  teller?: {
-    configured: boolean;
-    applicationId: string | null;
-    env: 'sandbox' | 'development' | 'production';
-    hasCert: boolean;
-    connections: Array<{ id: string; label: string; updated_at: string }>;
-  };
   plaid: {
     configured: boolean;
     env: string;
@@ -71,39 +57,19 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [showClearModal, setShowClearModal] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
-  // Plaid form (defaults to 'production' for Plaid's $0/mo Free Trial up to 10 live banks)
-  const [plaidEnv, setPlaidEnv] = useState<'sandbox' | 'production'>('production');
-  const [plaidClientId, setPlaidClientId] = useState('');
-  const [plaidSecret, setPlaidSecret] = useState('');
+  // Simple 3-way tab for everyday users: phone auto-log / paste alert, bank file import, or add account/cash
+  const [activeMode, setActiveMode] = useState<'phone' | 'upload' | 'manual'>('phone');
+  const [phoneTab, setPhoneTab] = useState<'paste' | 'iphone' | 'android'>('paste');
 
-  // SimpleFIN form
-  const [sfinToken, setSfinToken] = useState('');
-  const [sfinLabel, setSfinLabel] = useState('My Personal Banks');
-  const [relayUrl, setRelayUrl] = useState('');
-  const [selectedBank, setSelectedBank] = useState<{
-    name: string;
-    portalUrl: string;
-    color: string;
-    supportsAutoSync: boolean;
-  } | null>(null);
+  // Smart paste & CSV/OFX import
+  const [stmtAccountId, setStmtAccountId] = useState(accounts[0]?.id || '');
+  const [stmtContent, setStmtContent] = useState('');
+  const [invertSign, setInvertSign] = useState(true);
+  const [smartText, setSmartText] = useState('');
 
-  const POPULAR_BANKS = [
-    { name: 'Chase', portalUrl: 'https://secure.chase.com/', color: '#2563eb', supportsAutoSync: true },
-    { name: 'Citi', portalUrl: 'https://online.citi.com/', color: '#0284c7', supportsAutoSync: true },
-    { name: 'Bank of America', portalUrl: 'https://www.bankofamerica.com/', color: '#dc2626', supportsAutoSync: true },
-    { name: 'Capital One', portalUrl: 'https://myaccounts.capitalone.com/', color: '#0f766e', supportsAutoSync: true },
-    { name: 'American Express', portalUrl: 'https://www.americanexpress.com/en-us/account/login', color: '#0ea5e9', supportsAutoSync: true },
-    { name: 'Wells Fargo', portalUrl: 'https://connect.secure.wellsfargo.com/', color: '#d97706', supportsAutoSync: true },
-    { name: 'Discover', portalUrl: 'https://portal.discover.com/', color: '#ea580c', supportsAutoSync: true },
-    { name: 'Fidelity', portalUrl: 'https://www.fidelity.com/', color: '#16a34a', supportsAutoSync: true },
-    { name: 'PayPal', portalUrl: 'https://www.paypal.com/myaccount/statements/', color: '#3b82f6', supportsAutoSync: true },
-    { name: 'Venmo', portalUrl: 'https://account.venmo.com/statement', color: '#06b6d4', supportsAutoSync: true },
-    { name: 'Cash App', portalUrl: 'https://cash.app/account/activity', color: '#22c55e', supportsAutoSync: false },
-    { name: 'Affirm', portalUrl: 'https://www.affirm.com/dashboard', color: '#6366f1', supportsAutoSync: false },
-  ];
-
-  // Non-Plaid / Manual Account form right inside Connect Accounts!
+  // Add account / card / cash form
   const [manualAcct, setManualAcct] = useState({
     name: '',
     institution: '',
@@ -118,44 +84,47 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
     color: '#6366f1',
   });
 
+  // Advanced / Optional live-sync state (hidden by default)
+  const [sfinToken, setSfinToken] = useState('');
+  const [sfinLabel, setSfinLabel] = useState('My Personal Banks');
+  const [relayUrl, setRelayUrl] = useState('');
+  const [plaidEnv, setPlaidEnv] = useState<'sandbox' | 'production'>('production');
+  const [plaidClientId, setPlaidClientId] = useState('');
+  const [plaidSecret, setPlaidSecret] = useState('');
+
+  const POPULAR_BANKS = [
+    { name: 'Chase', portalUrl: 'https://secure.chase.com/', color: '#2563eb' },
+    { name: 'Citi', portalUrl: 'https://online.citi.com/', color: '#0284c7' },
+    { name: 'Bank of America', portalUrl: 'https://www.bankofamerica.com/', color: '#dc2626' },
+    { name: 'Capital One', portalUrl: 'https://myaccounts.capitalone.com/', color: '#0f766e' },
+    { name: 'American Express', portalUrl: 'https://www.americanexpress.com/en-us/account/login', color: '#0ea5e9' },
+    { name: 'Wells Fargo', portalUrl: 'https://connect.secure.wellsfargo.com/', color: '#d97706' },
+    { name: 'Discover', portalUrl: 'https://portal.discover.com/', color: '#ea580c' },
+    { name: 'Fidelity', portalUrl: 'https://www.fidelity.com/', color: '#16a34a' },
+    { name: 'PayPal', portalUrl: 'https://www.paypal.com/myaccount/statements/', color: '#3b82f6' },
+    { name: 'Venmo', portalUrl: 'https://account.venmo.com/statement', color: '#06b6d4' },
+    { name: 'Cash App', portalUrl: 'https://cash.app/account/activity', color: '#22c55e' },
+    { name: 'Affirm', portalUrl: 'https://www.affirm.com/dashboard', color: '#6366f1' },
+  ];
+
   const SERVICE_PRESETS = [
+    { label: 'Checking', name: 'Checking Account', inst: 'My Bank', type: 'depository', subtype: 'checking', color: '#10b981' },
+    { label: 'Savings', name: 'Savings Account', inst: 'My Bank', type: 'depository', subtype: 'savings', color: '#14b8a6' },
+    { label: 'Credit Card', name: 'Credit Card', inst: 'My Card', type: 'credit', subtype: 'credit card', color: '#6366f1' },
+    { label: 'Cash / Tips', name: 'Cash on Hand', inst: 'Physical Cash', type: 'cash', subtype: 'cash', color: '#22c55e' },
     { label: 'PayPal', name: 'PayPal Balance', inst: 'PayPal', type: 'depository', subtype: 'p2p', color: '#3b82f6' },
     { label: 'Venmo', name: 'Venmo Balance', inst: 'Venmo', type: 'depository', subtype: 'p2p', color: '#06b6d4' },
     { label: 'Cash App', name: 'Cash App Balance', inst: 'Cash App', type: 'depository', subtype: 'p2p', color: '#22c55e' },
     { label: 'Apple Cash', name: 'Apple Cash', inst: 'Apple', type: 'depository', subtype: 'p2p', color: '#94a3b8' },
-    { label: 'Affirm (BNPL)', name: 'Affirm Installments', inst: 'Affirm', type: 'loan', subtype: 'bnpl', color: '#6366f1' },
-    { label: 'Klarna', name: 'Klarna Pay-Over-Time', inst: 'Klarna', type: 'loan', subtype: 'bnpl', color: '#ec4899' },
-    { label: 'Afterpay', name: 'Afterpay Installments', inst: 'Afterpay', type: 'loan', subtype: 'bnpl', color: '#14b8a6' },
-    { label: 'PayPal Credit', name: 'PayPal Credit', inst: 'PayPal', type: 'credit', subtype: 'credit card', color: '#2563eb' },
-    { label: 'Cash / Wallet', name: 'Cash on Hand', inst: 'Physical Cash', type: 'cash', subtype: 'cash', color: '#10b981' },
-    { label: 'Misc Asset', name: '', inst: 'External Asset', type: 'other_asset', subtype: 'misc', color: '#f59e0b' },
+    { label: 'Affirm / Klarna', name: 'Buy Now Pay Later', inst: 'Affirm', type: 'loan', subtype: 'bnpl', color: '#8b5cf6' },
+    { label: 'Mortgage / Loan', name: 'Home Mortgage', inst: 'Lender', type: 'loan', subtype: 'mortgage', color: '#f59e0b' },
   ];
-
-  // Statement import & Free Smart Paste / Phone Auto-Capture
-  const [stmtAccountId, setStmtAccountId] = useState(accounts[0]?.id || '');
-  const [stmtContent, setStmtContent] = useState('');
-  const [invertSign, setInvertSign] = useState(true);
-  const [smartText, setSmartText] = useState('');
-  const [autoCaptureTab, setAutoCaptureTab] = useState<'paste' | 'iphone' | 'android'>('paste');
 
   const load = useCallback(async () => {
     const res = await api<ConnectorStatus>('/connectors/status');
     setStatus(res);
     if (res.relayUrl !== undefined) setRelayUrl(res.relayUrl);
   }, []);
-
-  const saveRelayUrl = () =>
-    runAction(async () => {
-      await api('/connectors/relay', {
-        method: 'PUT',
-        body: JSON.stringify({ relayUrl: relayUrl.trim() }),
-      });
-      setNotice(
-        relayUrl.trim()
-          ? 'Saved Bank-Sync Relay URL — SimpleFIN & Plaid live bank logins are now enabled from your phone!'
-          : 'Cleared Bank-Sync Relay URL.'
-      );
-    });
 
   useEffect(() => {
     load();
@@ -195,9 +164,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
         }),
       });
       setStmtAccountId(res.id);
-      setNotice(
-        `Added non-Plaid account "${manualAcct.name}". You can now import CSV/OFX statements into it below or add transactions manually!`
-      );
+      setNotice(`Added "${manualAcct.name}"! You can now import statements into it or log purchases right away.`);
       setManualAcct({
         name: '',
         institution: '',
@@ -212,110 +179,6 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
         color: '#6366f1',
       });
     });
-  };
-
-  const savePlaid = () =>
-    runAction(async () => {
-      await api('/connectors/plaid/config', {
-        method: 'POST',
-        body: JSON.stringify({ env: plaidEnv, clientId: plaidClientId, secret: plaidSecret }),
-      });
-      setPlaidClientId('');
-      setPlaidSecret('');
-      setNotice(`Encrypted Plaid (${plaidEnv}) credentials saved in your local vault.`);
-    });
-
-  const launchPlaidLink = () =>
-    runAction(async () => {
-      const { link_token } = await api<{ link_token: string }>('/connectors/plaid/link-token', {
-        method: 'POST',
-      });
-      if (!window.Plaid) {
-        await new Promise<void>((resolve, reject) => {
-          const s = document.createElement('script');
-          s.src = 'https://cdn.plaid.com/link/v2/stable/link-initialize.js';
-          s.onload = () => resolve();
-          s.onerror = () => reject(new Error('Failed to load Plaid Link script (check internet access).'));
-          document.head.appendChild(s);
-        });
-      }
-      const handler = window.Plaid!.create({
-        token: link_token,
-        onSuccess: async (publicToken, metadata) => {
-          await runAction(async () => {
-            const res = await api<{ synced: { accounts: number; transactions: number } }>(
-              '/connectors/plaid/exchange',
-              {
-                method: 'POST',
-                body: JSON.stringify({
-                  publicToken,
-                  institutionName: metadata?.institution?.name || 'Connected Bank',
-                }),
-              }
-            );
-            setNotice(
-              `Connected ${metadata?.institution?.name || 'institution'}: synced ${res.synced.accounts} accounts & ${res.synced.transactions} transactions.`
-            );
-          });
-        },
-        onExit: (err) => {
-          if (err) {
-            setError(`Plaid Link exited: ${err.display_message || err.error_message || 'Connection cancelled.'}`);
-          }
-        },
-      });
-      handler.open();
-    });
-
-  const handlePlaidSandboxQuickLink = () =>
-    runAction(async () => {
-      const res = await api<{ synced: { accounts: number; transactions: number } }>(
-        '/connectors/plaid/sandbox-quick-link',
-        { method: 'POST' }
-      );
-      setNotice(
-        `Linked Plaid Sandbox bank: synced ${res.synced.accounts} accounts & ${res.synced.transactions} transactions.`
-      );
-    });
-
-  const handlePlaidSync = () =>
-    runAction(async () => {
-      const res = await api<{ accounts: number; transactions: number }>('/connectors/plaid/sync', {
-        method: 'POST',
-      });
-      setNotice(`Plaid sync complete: ${res.accounts} accounts, ${res.transactions} transactions.`);
-    });
-
-  const handleSimpleFinClaim = () =>
-    runAction(async () => {
-      const res = await api<{ synced: { accounts: number; transactions: number } }>(
-        '/connectors/simplefin/claim',
-        {
-          method: 'POST',
-          body: JSON.stringify({ setupToken: sfinToken, label: sfinLabel }),
-        }
-      );
-      setSfinToken('');
-      setNotice(
-        `SimpleFIN Bridge connected! Synced ${res.synced.accounts} accounts & ${res.synced.transactions} transactions.`
-      );
-    });
-
-  const handleSimpleFinSync = () =>
-    runAction(async () => {
-      const res = await api<{ accounts: number; transactions: number }>(
-        '/connectors/simplefin/sync',
-        { method: 'POST' }
-      );
-      setNotice(`SimpleFIN sync complete: ${res.accounts} accounts, ${res.transactions} transactions.`);
-    });
-
-  const handleStatementFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    if (!f) return;
-    const reader = new FileReader();
-    reader.onload = () => setStmtContent(String(reader.result || ''));
-    reader.readAsText(f);
   };
 
   const handleSmartPasteImport = () =>
@@ -337,17 +200,25 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
         .map((i) => `${i.storeName} ($${i.amount.toFixed(2)} → ${i.accountName})`)
         .join(', ');
       setNotice(
-        `Auto-imported ${res.imported} transaction(s) (${res.skippedDuplicates} duplicates skipped)${preview ? `: ${preview}` : ''}.`
+        `Added ${res.imported} transaction(s) (${res.skippedDuplicates} duplicates skipped)${preview ? `: ${preview}` : ''}.`
       );
     });
 
   const copyTriggerUrl = async (url: string, label: string) => {
     try {
       await navigator.clipboard.writeText(url);
-      setNotice(`Copied ${label} URL to clipboard!`);
+      setNotice(`Copied your ${label} link!`);
     } catch {
-      setNotice(`Copy this URL: ${url}`);
+      setNotice(`Copy this link: ${url}`);
     }
+  };
+
+  const handleStatementFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = () => setStmtContent(String(reader.result || ''));
+    reader.readAsText(f);
   };
 
   const handleStatementImport = () =>
@@ -366,7 +237,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
       );
       setStmtContent('');
       setNotice(
-        `Imported ${res.imported} statement transactions (${res.skippedDuplicates} duplicates skipped).`
+        `Imported ${res.imported} transaction(s) (${res.skippedDuplicates} duplicates skipped).`
       );
     });
 
@@ -377,7 +248,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
         { method: 'POST' }
       );
       setNotice(
-        `Loaded fresh demo dataset: ${res.accounts} accounts, ${res.transactions} transactions, ${res.amazonOrders} receipts.`
+        `Loaded sample data: ${res.accounts} accounts, ${res.transactions} transactions, ${res.amazonOrders} receipts.`
       );
     });
 
@@ -390,9 +261,104 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
       setShowClearModal(false);
       setNotice(
         mode === 'all'
-          ? 'All financial data cleared! Your vault passphrase & encrypted API keys are preserved — add your first account below.'
-          : 'Sample demo data cleared while keeping your own accounts intact.'
+          ? 'All financial data cleared! Your passphrase & settings are safe — add your first account below.'
+          : 'Sample data cleared while keeping your own accounts intact.'
       );
+    });
+
+  // Advanced / Optional Live Sync actions
+  const saveRelayUrl = () =>
+    runAction(async () => {
+      await api('/connectors/relay', {
+        method: 'PUT',
+        body: JSON.stringify({ relayUrl: relayUrl.trim() }),
+      });
+      setNotice(relayUrl.trim() ? 'Saved Relay URL.' : 'Cleared Relay URL.');
+    });
+
+  const handleSimpleFinClaim = () =>
+    runAction(async () => {
+      const res = await api<{ synced: { accounts: number; transactions: number } }>(
+        '/connectors/simplefin/claim',
+        {
+          method: 'POST',
+          body: JSON.stringify({ setupToken: sfinToken, label: sfinLabel }),
+        }
+      );
+      setSfinToken('');
+      setNotice(
+        `Connected SimpleFIN! Synced ${res.synced.accounts} account(s) & ${res.synced.transactions} transaction(s) — refreshes automatically on reopen.`
+      );
+    });
+
+  const handleSimpleFinSync = () =>
+    runAction(async () => {
+      const res = await api<{ accounts: number; transactions: number }>(
+        '/connectors/simplefin/sync',
+        { method: 'POST' }
+      );
+      setNotice(`Synced ${res.accounts} account(s), ${res.transactions} new transaction(s).`);
+    });
+
+  const savePlaid = () =>
+    runAction(async () => {
+      await api('/connectors/plaid/config', {
+        method: 'POST',
+        body: JSON.stringify({ env: plaidEnv, clientId: plaidClientId, secret: plaidSecret }),
+      });
+      setPlaidClientId('');
+      setPlaidSecret('');
+      setNotice(`Saved Plaid (${plaidEnv}) keys. Click "Open Bank Login" below to connect a bank.`);
+    });
+
+  const launchPlaidLink = () =>
+    runAction(async () => {
+      const { link_token } = await api<{ link_token: string }>('/connectors/plaid/link-token', {
+        method: 'POST',
+      });
+      if (!window.Plaid) {
+        await new Promise<void>((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = 'https://cdn.plaid.com/link/v2/stable/link-initialize.js';
+          s.onload = () => resolve();
+          s.onerror = () => reject(new Error('Failed to load Plaid Link (check internet access).'));
+          document.head.appendChild(s);
+        });
+      }
+      const handler = window.Plaid!.create({
+        token: link_token,
+        onSuccess: async (publicToken, metadata) => {
+          await runAction(async () => {
+            const res = await api<{ synced: { accounts: number; transactions: number } }>(
+              '/connectors/plaid/exchange',
+              {
+                method: 'POST',
+                body: JSON.stringify({
+                  publicToken,
+                  institutionName: metadata?.institution?.name || 'Connected Bank',
+                }),
+              }
+            );
+            setNotice(
+              `Connected ${metadata?.institution?.name || 'bank'}: synced ${res.synced.accounts} account(s) & ${res.synced.transactions} transaction(s).`
+            );
+          });
+        },
+        onExit: (err) => {
+          if (err) {
+            setError(`Bank login exited: ${err.display_message || err.error_message || 'Cancelled.'}`);
+          }
+        },
+      });
+      handler.open();
+    });
+
+  const handlePlaidSync = () =>
+    runAction(async () => {
+      const res = await api<{ accounts: number; transactions: number }>('/connectors/plaid/sync', {
+        method: 'POST',
+      });
+      setNotice(`Synced ${res.accounts} account(s), ${res.transactions} new transaction(s).`);
     });
 
   const handleAutoSyncAll = () =>
@@ -404,58 +370,48 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
         errors?: string[];
       }>('/connectors/auto-sync', { method: 'POST' });
       if (res.connectedCount === 0) {
-        setNotice('No live bank connections yet — tap any bank below to auto-connect!');
+        setNotice('No live bank feeds linked yet.');
         return;
       }
-      if (res.errors && res.errors.length > 0) {
-        setError(res.errors.join(' | '));
-      }
+      if (res.errors && res.errors.length > 0) setError(res.errors.join(' | '));
       setNotice(
-        `Refreshed ${res.connectedCount} persistent bank connection(s): ${res.accounts} account(s), ${res.transactions} new transaction(s).`
+        `Refreshed ${res.connectedCount} bank feed(s): ${res.accounts} account(s), ${res.transactions} new transaction(s).`
       );
     });
 
-  const handleBankTileClick = (bank: {
-    name: string;
-    portalUrl: string;
-    color: string;
-    supportsAutoSync: boolean;
-  }) => {
-    setSelectedBank(bank);
-    setSfinLabel(`${bank.name} & Linked Banks`);
-    setError(null);
-    setNotice(null);
-  };
-
-  const jumpToSection = (sectionId: string, captureTab?: 'paste' | 'iphone' | 'android') => {
-    if (captureTab) setAutoCaptureTab(captureTab);
-    window.setTimeout(() => {
-      document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 30);
-  };
+  const totalLiveConnections =
+    (status?.simplefin.connections.length || 0) + (status?.plaid.connections.length || 0);
 
   return (
     <div>
       <div className="page-header">
         <div>
-          <h2 style={{ fontSize: 20, fontWeight: 700 }}>Connect Accounts &amp; Auto-Sync</h2>
+          <h2 style={{ fontSize: 20, fontWeight: 700 }}>Add Your Accounts &amp; Spending</h2>
           <p className="page-subtitle">
-            Every working way to connect your banks, cards, cash &amp; shopping — choose Plaid&apos;s
-            $0 free live bank-app login (up to 10 banks), automatic phone tap/alert capture, smart
-            paste, CSV/OFX, or SimpleFIN.
+            100% free, private, and works right on your phone — pick whichever way feels easiest to you.
           </p>
         </div>
         <div className="toolbar">
+          {totalLiveConnections > 0 && (
+            <button
+              type="button"
+              className="btn btn-emerald btn-sm"
+              disabled={busy}
+              onClick={handleAutoSyncAll}
+            >
+              <RefreshCw size={14} /> Refresh Connected Banks ({totalLiveConnections})
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-danger btn-sm"
             disabled={busy}
             onClick={() => setShowClearModal(true)}
           >
-            <Trash2 size={14} /> Clear Sample / Start Fresh
+            <Trash2 size={14} /> Clear Sample Data
           </button>
           <button type="button" className="btn btn-sm" disabled={busy} onClick={handleDemoReset}>
-            <Sparkles size={14} /> Load Sample Data
+            <Sparkles size={14} /> Sample Data
           </button>
         </div>
       </div>
@@ -463,684 +419,340 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
       {notice && <div className="alert-banner alert-success">{notice}</div>}
       {error && <div className="alert-banner alert-error">{error}</div>}
 
-      {/* All Ways to Connect — Simple Visual Picker for Every User */}
-      <div className="card" style={{ marginBottom: 16, borderColor: 'rgba(99, 102, 241, 0.35)' }}>
-        <div className="card-header" style={{ marginBottom: 10 }}>
-          <div>
-            <div className="card-title">
-              <Sparkles size={16} color="#818cf8" /> All 7 Ways to Connect Your Accounts — Pick What&apos;s Easiest for You
-            </div>
-            <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 3 }}>
-              Tap any option below to jump straight to it. You can mix and match as many methods as you like.
-            </p>
-          </div>
-          <span className="pill pill-credit">5 Options Are $0/mo Free</span>
-        </div>
-
-        <div
+      {/* Simple 3-Way Chooser for Everyday Users */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+          gap: 12,
+          marginBottom: 16,
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => setActiveMode('phone')}
+          className="card"
           style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(235px, 1fr))',
-            gap: 10,
+            textAlign: 'left',
+            cursor: 'pointer',
+            marginBottom: 0,
+            borderColor: activeMode === 'phone' ? '#38bdf8' : undefined,
+            background: activeMode === 'phone' ? 'rgba(56, 189, 248, 0.1)' : undefined,
           }}
         >
-          {[
-            {
-              title: '1. Plaid Link (Official Bank-App Login)',
-              cost: '$0/mo Free Trial',
-              costClass: 'pill-credit',
-              badge: 'Stays Connected · Up to 10 Live Banks',
-              desc: 'Uses the real official Chase, BofA, Citi, Wells Fargo, Capital One & Amex OAuth login screen. Free Plaid Trial covers up to 10 live personal banks & auto-refreshes on reopen.',
-              cta: 'Set Up Plaid ($0 Free) →',
-              onClick: () => jumpToSection('sec-plaid'),
-            },
-            {
-              title: '2. iPhone Apple Pay Auto-Log',
-              cost: '$0/mo Forever',
-              costClass: 'pill-credit',
-              badge: 'Auto Every Tap · Zero Server',
-              desc: 'Built-in iPhone Shortcuts logs every Apple Pay tap automatically across all your cards with zero monthly fee.',
-              cta: 'Set Up iPhone Auto-Log →',
-              onClick: () => jumpToSection('sec-free-capture', 'iphone'),
-            },
-            {
-              title: '3. Android Share & Alert Auto-Log',
-              cost: '$0/mo Forever',
-              costClass: 'pill-credit',
-              badge: 'Auto on Bank Alerts / Share',
-              desc: 'Share any bank SMS/email directly to Liquid Money, or auto-capture Google Wallet & bank push alerts via Samsung Routines / MacroDroid.',
-              cta: 'Set Up Android Auto-Log →',
-              onClick: () => jumpToSection('sec-free-capture', 'android'),
-            },
-            {
-              title: '4. Smart Paste Bank Alerts',
-              cost: '$0/mo Forever',
-              costClass: 'pill-credit',
-              badge: 'Instant · Zero Setup',
-              desc: 'Copy-paste any bank text alert, email receipt, or activity lines — auto-detects merchant, amount, date & card.',
-              cta: 'Open Smart Paste →',
-              onClick: () => jumpToSection('sec-free-capture', 'paste'),
-            },
-            {
-              title: '5. Bank Statements (CSV / OFX)',
-              cost: '$0/mo Forever',
-              costClass: 'pill-credit',
-              badge: '100% of Banks & PayPal/Venmo',
-              desc: 'Works offline with every U.S. bank, credit union, Apple Card, PayPal, Venmo, Cash App, Affirm & Amazon/Target receipts.',
-              cta: 'Import CSV / OFX →',
-              onClick: () => jumpToSection('sec-csv'),
-            },
-            {
-              title: '6. SimpleFIN Bridge (16,000+ Banks)',
-              cost: '$1.50/mo Optional',
-              costClass: 'pill-fuzzy',
-              badge: '1-Token Setup · Auto-Refreshes',
-              desc: 'Easiest 1-token setup for 16,000+ U.S./Canadian banks & brokerages via MX — paste one token and it stays synced forever.',
-              cta: 'Connect SimpleFIN →',
-              onClick: () => jumpToSection('sec-simplefin'),
-            },
-            {
-              title: '7. Manual Accounts & Cash Tips',
-              cost: '$0/mo Forever',
-              costClass: 'pill-credit',
-              badge: 'Cash, Tips, Mortgages & Assets',
-              desc: 'Track Cash on Hand, server Cash Tips, PayPal/Venmo, Affirm/Klarna, mortgages, crypto, gift cards & misc assets directly.',
-              cta: 'Add Any Account →',
-              onClick: () => jumpToSection('sec-manual'),
-            },
-          ].map((opt) => (
-            <button
-              key={opt.title}
-              type="button"
-              onClick={opt.onClick}
-              style={{
-                textAlign: 'left',
-                padding: 12,
-                borderRadius: 11,
-                background: 'var(--bg-subtle)',
-                border: '1px solid var(--border)',
-                color: 'inherit',
-                cursor: 'pointer',
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'space-between',
-                gap: 6,
-              }}
-            >
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
-                  <strong style={{ fontSize: 13 }}>{opt.title}</strong>
-                  <span className={`pill ${opt.costClass}`} style={{ fontSize: 10.5 }}>
-                    {opt.cost}
-                  </span>
-                </div>
-                <div style={{ fontSize: 11, color: '#38bdf8', fontWeight: 600, marginBottom: 5 }}>
-                  {opt.badge}
-                </div>
-                <p style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.45, margin: 0 }}>
-                  {opt.desc}
-                </p>
-              </div>
-              <div style={{ fontSize: 12, fontWeight: 600, color: '#818cf8', marginTop: 4 }}>
-                {opt.cta}
-              </div>
-            </button>
-          ))}
-        </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+            <Smartphone size={18} color="#38bdf8" />
+            <span className="pill pill-credit">$0 Free</span>
+          </div>
+          <div style={{ fontWeight: 700, fontSize: 14.5, marginBottom: 4 }}>
+            1. Phone Auto-Log &amp; Alerts
+          </div>
+          <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0, lineHeight: 1.45 }}>
+            Auto-log iPhone Apple Pay taps, Android bank alerts, or paste any text/email receipt.
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveMode('upload')}
+          className="card"
+          style={{
+            textAlign: 'left',
+            cursor: 'pointer',
+            marginBottom: 0,
+            borderColor: activeMode === 'upload' ? '#10b981' : undefined,
+            background: activeMode === 'upload' ? 'rgba(16, 185, 129, 0.1)' : undefined,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+            <FileSpreadsheet size={18} color="#10b981" />
+            <span className="pill pill-credit">$0 · Any Bank</span>
+          </div>
+          <div style={{ fontWeight: 700, fontSize: 14.5, marginBottom: 4 }}>
+            2. Upload Bank Statement
+          </div>
+          <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0, lineHeight: 1.45 }}>
+            Import a CSV or OFX file from Chase, Citi, BofA, Amex, Venmo, PayPal, or any bank.
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveMode('manual')}
+          className="card"
+          style={{
+            textAlign: 'left',
+            cursor: 'pointer',
+            marginBottom: 0,
+            borderColor: activeMode === 'manual' ? '#818cf8' : undefined,
+            background: activeMode === 'manual' ? 'rgba(99, 102, 241, 0.12)' : undefined,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+            <Wallet size={18} color="#818cf8" />
+            <span className="pill pill-credit">$0 · 10 Seconds</span>
+          </div>
+          <div style={{ fontWeight: 700, fontSize: 14.5, marginBottom: 4 }}>
+            3. Add Account, Card or Cash
+          </div>
+          <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0, lineHeight: 1.45 }}>
+            Add checking, credit cards, Cash on Hand, Cash Tips, Venmo, PayPal, or a mortgage.
+          </p>
+        </button>
       </div>
 
-      {/* Tap-to-Auto-Connect Popular Banks & Services (Persistent Login + Auto-Refresh on Reopen) */}
-      <div className="card" style={{ marginBottom: 16, borderColor: 'rgba(16, 185, 129, 0.35)' }}>
-        <div className="card-header" style={{ flexWrap: 'wrap', gap: 10 }}>
-          <div>
-            <div className="card-title">
-              <Link2 size={16} color="#10b981" /> Auto-Connect Your Bank (Log In Once · Auto-Refreshes on Reopen)
+      {/* PANEL 1: Phone Auto-Log & Smart Paste */}
+      {activeMode === 'phone' && (
+        <div className="card" style={{ marginBottom: 16, borderColor: 'rgba(56, 189, 248, 0.35)' }}>
+          <div className="card-header" style={{ flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <div className="card-title">
+                <Smartphone size={16} color="#38bdf8" /> Automatic Phone Logging &amp; Bank Alerts ($0 Forever)
+              </div>
+              <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 3 }}>
+                No bank passwords, no monthly fees, and no setup codes.
+              </p>
             </div>
-            <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 3 }}>
-              Tap any bank below to connect it automatically. Once linked, your encrypted connection
-              stays saved and automatically refreshes balances &amp; new transactions every time you reopen Liquid Money.
-            </p>
+            <div className="segmented">
+              <button
+                type="button"
+                className={phoneTab === 'paste' ? 'active' : ''}
+                onClick={() => setPhoneTab('paste')}
+              >
+                Paste Alert
+              </button>
+              <button
+                type="button"
+                className={phoneTab === 'iphone' ? 'active' : ''}
+                onClick={() => setPhoneTab('iphone')}
+              >
+                iPhone (Apple Pay)
+              </button>
+              <button
+                type="button"
+                className={phoneTab === 'android' ? 'active' : ''}
+                onClick={() => setPhoneTab('android')}
+              >
+                Android Auto-Log
+              </button>
+            </div>
           </div>
-          {status &&
-            (status.teller?.connections.length || 0) +
-              status.plaid.connections.length +
-              status.simplefin.connections.length >
-              0 && (
-              <button
-                type="button"
-                className="btn btn-emerald btn-sm"
-                disabled={busy}
-                onClick={handleAutoSyncAll}
-              >
-                <RefreshCw size={13} /> Refresh All Connected Banks (
-                {(status.teller?.connections.length || 0) +
-                  status.plaid.connections.length +
-                  status.simplefin.connections.length}
-                )
-              </button>
-            )}
-        </div>
 
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(135px, 1fr))',
-            gap: 8,
-            marginBottom: selectedBank ? 14 : 4,
-          }}
-        >
-          {POPULAR_BANKS.map((bank) => {
-            const isSel = selectedBank?.name === bank.name;
+          {phoneTab === 'paste' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                Copy any purchase text or email from your bank (e.g.,{' '}
+                <code>You spent $42.18 at Trader Joe&apos;s on Chase ending in 4821</code>) and paste
+                it here. Liquid Money fills in the store, amount, date, and card automatically.
+              </p>
+              <textarea
+                className="textarea"
+                rows={3}
+                placeholder={'Paste a bank text/email alert or copied bank lines here...\nExample: You spent $18.45 at Starbucks on your Chase card ending in 4821'}
+                value={smartText}
+                onChange={(e) => setSmartText(e.target.value)}
+              />
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                <select
+                  className="select"
+                  style={{ maxWidth: 260 }}
+                  value={stmtAccountId}
+                  onChange={(e) => setStmtAccountId(e.target.value)}
+                >
+                  <option value="">Auto-match card (or choose fallback)</option>
+                  {accounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name} {a.mask ? `••${a.mask}` : ''}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={busy || !smartText.trim()}
+                  onClick={handleSmartPasteImport}
+                >
+                  <Sparkles size={14} /> Add Transaction
+                </button>
+              </div>
+            </div>
+          )}
+
+          {phoneTab === 'iphone' && (() => {
+            const base = `${window.location.origin}${window.location.pathname}`;
+            const iosTemplate = `${base}?quick_tx=1&amount=[Amount]&merchant=[Merchant]&card=[Card or Pass]`;
             return (
-              <button
-                key={bank.name}
-                type="button"
-                className="btn btn-sm"
-                onClick={() => handleBankTileClick(bank)}
-                style={{
-                  justifyContent: 'flex-start',
-                  padding: '9px 11px',
-                  borderColor: isSel ? bank.color : undefined,
-                  background: isSel ? 'rgba(99, 102, 241, 0.16)' : undefined,
-                }}
-              >
-                <span className="account-dot" style={{ background: bank.color, flexShrink: 0 }} />
-                <span style={{ fontWeight: 600, fontSize: 12.5 }}>{bank.name}</span>
-              </button>
+              <div style={{ fontSize: 13, lineHeight: 1.6 }}>
+                <p style={{ color: 'var(--text-muted)', marginBottom: 10 }}>
+                  Every time you tap Apple Pay with any Chase, Citi, Amex, BofA, or debit card, your
+                  iPhone can log the purchase into Liquid Money automatically:
+                </p>
+                <ol style={{ paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 12 }}>
+                  <li>Open Apple&apos;s built-in <strong>Shortcuts</strong> app → tap <strong>Automation</strong> → <strong>+</strong>.</li>
+                  <li>Tap <strong>Transaction</strong> (Apple Pay) → pick your cards → choose <strong>Run Immediately</strong>.</li>
+                  <li>Add <strong>Open URLs</strong> and paste the link below (replace the bracketed words with Shortcuts&apos; <em>Amount</em>, <em>Merchant</em>, and <em>Card</em> buttons):</li>
+                </ol>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <code style={{ flex: '1 1 260px', padding: '8px 10px', borderRadius: 8, background: 'var(--bg-subtle)', fontSize: 11.5, wordBreak: 'break-all' }}>
+                    {iosTemplate}
+                  </code>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => copyTriggerUrl(iosTemplate, 'iPhone Apple Pay')}
+                  >
+                    Copy iPhone Link
+                  </button>
+                </div>
+              </div>
             );
-          })}
-        </div>
+          })()}
 
-        {selectedBank && (
+          {phoneTab === 'android' && (() => {
+            const base = `${window.location.origin}${window.location.pathname}`;
+            const androidTemplate = `${base}?quick_alert=[NotificationText]`;
+            return (
+              <div style={{ fontSize: 13, lineHeight: 1.6 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 10, marginBottom: 12 }}>
+                  <div style={{ padding: 12, borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
+                    <div style={{ fontWeight: 700, color: '#34d399', marginBottom: 4 }}>
+                      Easiest: Share to Liquid Money
+                    </div>
+                    <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0 }}>
+                      Highlight any bank text or email → tap <strong>Share → Liquid Money</strong>.
+                      Done — no extra apps needed!
+                    </p>
+                  </div>
+                  <div style={{ padding: 12, borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
+                    <div style={{ fontWeight: 700, color: '#38bdf8', marginBottom: 4 }}>
+                      Automatic: Samsung Routines / MacroDroid
+                    </div>
+                    <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0 }}>
+                      When a Google Wallet or bank purchase notification arrives, have it open the
+                      link below automatically:
+                    </p>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <code style={{ flex: '1 1 260px', padding: '8px 10px', borderRadius: 8, background: 'var(--bg-subtle)', fontSize: 11.5, wordBreak: 'break-all' }}>
+                    {androidTemplate}
+                  </code>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => copyTriggerUrl(androidTemplate, 'Android Auto-Log')}
+                  >
+                    Copy Android Link
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* PANEL 2: Upload Bank Statement (CSV / OFX) */}
+      {activeMode === 'upload' && (
+        <div className="card" style={{ marginBottom: 16, borderColor: 'rgba(16, 185, 129, 0.35)' }}>
+          <div className="card-header">
+            <div className="card-title">
+              <Upload size={16} color="#10b981" /> Upload From Any Bank (CSV / OFX / QFX)
+            </div>
+          </div>
+          <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 12 }}>
+            <strong>Step 1:</strong> Tap your bank below, sign in, and tap <strong>Download CSV</strong> (or Activity Export).{' '}
+            <strong>Step 2:</strong> Choose the account and upload the file right here.
+          </p>
+
           <div
             style={{
-              padding: 14,
-              borderRadius: 11,
-              background: 'var(--bg-subtle)',
-              border: `1px solid ${selectedBank.color}`,
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(135px, 1fr))',
+              gap: 8,
+              marginBottom: 16,
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span className="account-dot" style={{ background: selectedBank.color }} />
-                <strong style={{ fontSize: 14 }}>Auto-Connect {selectedBank.name}</strong>
-                <span className="pill pill-credit">Stays Connected · Auto-Refreshes</span>
-              </div>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSelectedBank(null)}>
-                Close
-              </button>
-            </div>
-            <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 12, lineHeight: 1.5 }}>
-              Sign in once using {selectedBank.name}&apos;s official OAuth bank-app login screen via
-              an approved open-banking bridge (U.S. banks require Plaid or MX/SimpleFIN to authorize
-              OAuth app logins). Once connected, it stays saved and refreshes automatically on reopen:
-            </p>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              {status?.plaid.configured ? (
-                <button
-                  type="button"
-                  className="btn btn-emerald btn-sm"
-                  disabled={busy}
-                  onClick={launchPlaidLink}
-                >
-                  <Link2 size={13} /> Sign in to {selectedBank.name} via Plaid Link
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-emerald btn-sm"
-                  onClick={() => jumpToSection('sec-plaid')}
-                >
-                  <Link2 size={13} /> Sign in to {selectedBank.name} Free via Plaid ($0 Trial · 10 Live Banks) →
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => jumpToSection('sec-simplefin')}
-              >
-                Or Connect via SimpleFIN ($1.50/mo) →
-              </button>
+            {POPULAR_BANKS.map((bank) => (
               <a
-                href={selectedBank.portalUrl}
+                key={bank.name}
+                href={bank.portalUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="btn btn-sm"
-                style={{ textDecoration: 'none' }}
+                style={{ justifyContent: 'space-between', textDecoration: 'none', padding: '8px 10px' }}
               >
-                Or Open {selectedBank.name} for CSV/OFX <ExternalLink size={12} />
+                <span style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                  <span className="account-dot" style={{ background: bank.color, flexShrink: 0 }} />
+                  <span style={{ fontWeight: 600, fontSize: 12.5 }}>{bank.name}</span>
+                </span>
+                <ExternalLink size={11} />
               </a>
-            </div>
-            {!status?.plaid.configured && (
-              <div style={{ fontSize: 11.5, color: 'var(--text-dim)', marginTop: 8 }}>
-                Tip: Tap the green button above to jump to the 3-step <strong>Plaid Free Trial ($0/mo)</strong>{' '}
-                setup — once you paste your free Plaid Client ID &amp; Secret, tapping {selectedBank.name}{' '}
-                launches {selectedBank.name}&apos;s official OAuth login directly inside Liquid Money!
-              </div>
-            )}
+            ))}
           </div>
-        )}
-      </div>
 
-      {/* 100% Free Forever ($0/mo) Phone Auto-Capture (iPhone + Android) & Smart Bank Alert Paste */}
-      <div id="sec-free-capture" className="card" style={{ marginBottom: 16, borderColor: 'rgba(56, 189, 248, 0.35)' }}>
-        <div className="card-header" style={{ flexWrap: 'wrap', gap: 10 }}>
-          <div>
-            <div className="card-title">
-              <Sparkles size={16} color="#38bdf8" /> 100% Free Forever ($0/mo) Auto-Capture — iPhone, Android &amp; Bank Alerts
-            </div>
-            <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 3 }}>
-              Want $0/mo forever with <strong>zero API keys, zero 10-bank cap, and no monthly bridge fee</strong>?
-              Capture transactions automatically from Apple Pay, Android Google Wallet / bank notifications, or pasted bank alerts.
-            </p>
-          </div>
-          <div className="segmented">
-            <button
-              type="button"
-              className={autoCaptureTab === 'paste' ? 'active' : ''}
-              onClick={() => setAutoCaptureTab('paste')}
-            >
-              Smart Paste ($0)
-            </button>
-            <button
-              type="button"
-              className={autoCaptureTab === 'iphone' ? 'active' : ''}
-              onClick={() => setAutoCaptureTab('iphone')}
-            >
-              iPhone Auto-Log
-            </button>
-            <button
-              type="button"
-              className={autoCaptureTab === 'android' ? 'active' : ''}
-              onClick={() => setAutoCaptureTab('android')}
-            >
-              Android Auto-Log
-            </button>
-          </div>
-        </div>
-
-        {autoCaptureTab === 'paste' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <p style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
-              Paste <strong>any bank SMS/email alert</strong> (e.g.,{' '}
-              <code>You made a $42.18 transaction with TRADER JOE&apos;S on your Chase card ending in 4821</code>)
-              or <strong>copy-paste multiple lines</strong> straight from your Chase, Citi, Amex, Venmo,
-              or PayPal app. Liquid Money auto-matches the card, categorizes it, and skips duplicates!
-            </p>
-            <textarea
-              className="textarea"
-              rows={3}
-              placeholder={'Paste a bank alert SMS/email or multiple copied bank lines here...\nExample: You spent $18.45 at Starbucks on your Chase Sapphire ending in 4821'}
-              value={smartText}
-              onChange={(e) => setSmartText(e.target.value)}
-            />
-            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', marginBottom: 12 }}>
+            <div className="field" style={{ minWidth: 240 }}>
+              <label>Which Account Is This For?</label>
               <select
                 className="select"
-                style={{ maxWidth: 260 }}
                 value={stmtAccountId}
                 onChange={(e) => setStmtAccountId(e.target.value)}
               >
-                <option value="">Fallback account (auto-matched if card # found)</option>
+                {accounts.length === 0 && <option value="">Add an account first (Tab 3)</option>}
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {a.name} {a.mask ? `••${a.mask}` : ''}
+                    {a.name} {a.mask ? `(••${a.mask})` : ''}
                   </option>
                 ))}
               </select>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                disabled={busy || !smartText.trim()}
-                onClick={handleSmartPasteImport}
-              >
-                <Sparkles size={13} /> Auto-Parse &amp; Log ($0 Free)
-              </button>
             </div>
+
+            <div className="field">
+              <label>Choose Bank File (.csv / .ofx / .qfx)</label>
+              <input type="file" accept=".csv,.ofx,.qfx,.txt" onChange={handleStatementFile} />
+            </div>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12.5, marginTop: 18 }}>
+              <input
+                type="checkbox"
+                checked={invertSign}
+                onChange={(e) => setInvertSign(e.target.checked)}
+              />
+              Negative amounts are purchases (standard for most banks)
+            </label>
           </div>
-        )}
 
-        {autoCaptureTab === 'iphone' && (() => {
-          const base = `${window.location.origin}${window.location.pathname}`;
-          const iosTemplate = `${base}?quick_tx=1&amount=[Amount]&merchant=[Merchant]&card=[Card or Pass]`;
-          return (
-            <div style={{ fontSize: 13, lineHeight: 1.55 }}>
-              <p style={{ color: 'var(--text-muted)', marginBottom: 10 }}>
-                Every iPhone includes Apple&apos;s free <strong>Shortcuts</strong> app with a built-in{' '}
-                <strong>Apple Pay Transaction</strong> trigger — works automatically for EVERY Chase,
-                Citi, Amex, BofA, Capital One, or debit card in your Apple Wallet for <strong>$0/mo forever</strong>:
-              </p>
-              <ol style={{ paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 12 }}>
-                <li>Open the built-in <strong>Shortcuts</strong> app on your iPhone → tap <strong>Automation</strong> → <strong>+</strong>.</li>
-                <li>Choose <strong>Transaction</strong> (Apple Pay) → select your cards → tap <strong>Run Immediately</strong>.</li>
-                <li>Add action <strong>Open URLs</strong> and paste the URL below (replacing the bracketed words with Shortcuts&apos; tap-to-insert <em>Amount</em>, <em>Merchant</em>, and <em>Card or Pass</em> variables):</li>
-              </ol>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                <code style={{ flex: '1 1 260px', padding: '8px 10px', borderRadius: 8, background: 'var(--bg-subtle)', fontSize: 11.5, wordBreak: 'break-all' }}>
-                  {iosTemplate}
-                </code>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => copyTriggerUrl(iosTemplate, 'iPhone Apple Pay Shortcut')}
-                >
-                  Copy iPhone URL
-                </button>
-              </div>
-            </div>
-          );
-        })()}
+          <textarea
+            className="textarea"
+            rows={3}
+            placeholder="Or paste CSV rows here (Date, Description, Amount)..."
+            value={stmtContent}
+            onChange={(e) => setStmtContent(e.target.value)}
+          />
 
-        {autoCaptureTab === 'android' && (() => {
-          const base = `${window.location.origin}${window.location.pathname}`;
-          const androidTemplate = `${base}?quick_alert=[NotificationText]`;
-          return (
-            <div style={{ fontSize: 13, lineHeight: 1.55 }}>
-              <p style={{ color: 'var(--text-muted)', marginBottom: 10 }}>
-                Android gives you <strong>two $0/mo free ways</strong> to auto-capture every bank
-                purchase from Chase, Citi, BofA, Amex, Capital One, Google Wallet, Venmo, or PayPal:
-              </p>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 10, marginBottom: 12 }}>
-                <div style={{ padding: 12, borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
-                  <div style={{ fontWeight: 700, color: '#34d399', marginBottom: 5 }}>
-                    1. Built-In Share to Liquid Money (Zero Extra Apps)
-                  </div>
-                  <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                    Once installed on Android, highlight any bank SMS or purchase email → tap{' '}
-                    <strong>Share → Liquid Money</strong>. It automatically extracts the merchant,
-                    amount, and card!
-                  </p>
-                </div>
-                <div style={{ padding: 12, borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
-                  <div style={{ fontWeight: 700, color: '#38bdf8', marginBottom: 5 }}>
-                    2. Fully Automatic (Samsung Routines / MacroDroid)
-                  </div>
-                  <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                    Turn on free purchase push alerts in your bank app. In free{' '}
-                    <strong>MacroDroid</strong> (or Samsung <strong>Modes &amp; Routines</strong>),
-                    set trigger <em>Notification Received (Google Wallet / Chase / Citi / Amex)</em>{' '}
-                    → Action <em>Open Website</em> with the URL below:
-                  </p>
-                </div>
-              </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                <code style={{ flex: '1 1 260px', padding: '8px 10px', borderRadius: 8, background: 'var(--bg-subtle)', fontSize: 11.5, wordBreak: 'break-all' }}>
-                  {androidTemplate}
-                </code>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => copyTriggerUrl(androidTemplate, 'Android Notification Trigger')}
-                >
-                  Copy Android URL
-                </button>
-              </div>
-            </div>
-          );
-        })()}
-      </div>
-
-      {/* Optional Free Stateless Bank-Sync Relay (only shown in 100% Serverless Static PWA mode) */}
-      {status?.staticPwaMode && (
-        <div
-          className="card"
-          style={{
-            marginBottom: 16,
-            borderColor: status.relayUrl ? 'rgba(16, 185, 129, 0.4)' : 'rgba(99, 102, 241, 0.4)',
-          }}
-        >
-          <div className="card-header" style={{ marginBottom: 8 }}>
-            <div className="card-title">
-              <Shield size={16} color="#10b981" /> Live Bank Login Setup (Phone / Serverless PWA)
-            </div>
-            <span className={`pill ${status.relayUrl ? 'pill-credit' : 'pill-fuzzy'}`}>
-              {status.relayUrl ? 'Live Relay Connected' : 'Direct Offline + Optional Relay'}
-            </span>
-          </div>
-          <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 10, lineHeight: 1.5 }}>
-            Because Liquid Money runs 100% privately on your phone with no company server,{' '}
-            <strong>CSV/OFX Bank Statement Imports</strong>, <strong>iPhone/Android Auto-Capture</strong>, &amp;{' '}
-            <strong>Manual/Cash Entries</strong> work right away offline. To enable{' '}
-            <strong>1-click Live Bank-App Logins (Plaid $0 Free Trial &amp; SimpleFIN)</strong>{' '}
-            directly from your phone, paste your free stateless Cloudflare Worker Relay URL below
-            (takes 1 minute, $0/mo, stores zero data — see <code>cloudflare-worker/README.md</code>):
-          </p>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <input
-              className="input"
-              style={{ flex: '1 1 260px' }}
-              placeholder="https://liquid-money-relay.<your-name>.workers.dev"
-              value={relayUrl}
-              onChange={(e) => setRelayUrl(e.target.value)}
-            />
-            <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={saveRelayUrl}>
-              Save Relay URL
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
+            <button
+              type="button"
+              className="btn btn-emerald"
+              disabled={busy || !stmtContent.trim() || !stmtAccountId}
+              onClick={handleStatementImport}
+            >
+              <Upload size={14} /> Import Transactions
             </button>
           </div>
         </div>
       )}
 
-      <div className="dashboard-grid">
-        {/* 1. Plaid Link — Free Trial ($0/mo · Up to 10 Live Official Bank-App OAuth Connections!) */}
-        <div id="sec-plaid" className="card card-expanded-span" style={{ borderColor: 'rgba(16, 185, 129, 0.45)' }}>
+      {/* PANEL 3: Add Any Account, Credit Card, or Cash */}
+      {activeMode === 'manual' && (
+        <div className="card" style={{ marginBottom: 16, borderColor: 'rgba(99, 102, 241, 0.35)' }}>
           <div className="card-header">
             <div className="card-title">
-              <Link2 size={16} color="#10b981" /> Plaid Link — Official Bank-App OAuth Login (12,000+ Banks)
-              <span className="pill pill-credit">$0/mo Free Trial · Up to 10 Live Banks</span>
-              {status?.plaid.configured && (
-                <span className="pill pill-fuzzy">{status.plaid.env} ready</span>
-              )}
-            </div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              {status?.plaid.configured && (
-                <button
-                  type="button"
-                  className="btn btn-emerald btn-sm"
-                  disabled={busy}
-                  onClick={launchPlaidLink}
-                >
-                  <Link2 size={13} /> Open Bank Login (Plaid Link)
-                </button>
-              )}
-              {status && status.plaid.connections.length > 0 && (
-                <button type="button" className="btn btn-sm" disabled={busy} onClick={handlePlaidSync}>
-                  <RefreshCw size={13} /> Sync Plaid ({status.plaid.connections.length})
-                </button>
-              )}
-            </div>
-          </div>
-          <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 10, lineHeight: 1.5 }}>
-            <strong>Best $0/month option for real bank-app authentication:</strong> Plaid&apos;s{' '}
-            <strong>Free Trial Plan</strong> is <strong>$0/mo for personal use</strong> (up to{' '}
-            <strong>10 real live banks</strong> — Chase, Bank of America, Citi, Wells Fargo, Capital
-            One, Amex, Discover &amp; brokerages, including real credit limits &amp; APRs) using each
-            bank&apos;s official OAuth app login screen. <em>Plaid only charges if you exceed 10 live connections or run a paid commercial app.</em>
-          </p>
-          <ol style={{ paddingLeft: 18, fontSize: 12.5, color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 12 }}>
-            <li>Tap <strong>1. Sign Up Free on Plaid</strong> below and choose the <strong>Free Trial Plan ($0/mo)</strong>.</li>
-            <li>Tap <strong>2. Copy Client ID &amp; Secret</strong>, select <strong>Production (Free 10-Bank Trial)</strong> below, and click <strong>Save Encrypted Keys</strong>.</li>
-            <li>Click <strong>Open Bank Login (Plaid Link)</strong> to sign in through your bank&apos;s official app/OAuth screen!</li>
-          </ol>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-            <a
-              href="https://dashboard.plaid.com/signup"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-emerald btn-sm"
-              style={{ textDecoration: 'none' }}
-            >
-              <ExternalLink size={13} /> 1. Sign Up Free on Plaid ($0 Trial)
-            </a>
-            <a
-              href="https://dashboard.plaid.com/developers/keys"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-sm"
-              style={{ textDecoration: 'none' }}
-            >
-              <ExternalLink size={13} /> 2. Copy Client ID &amp; Secret
-            </a>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div className="form-grid">
-              <div className="field">
-                <label>Environment</label>
-                <select
-                  className="select"
-                  value={plaidEnv}
-                  onChange={(e) => setPlaidEnv(e.target.value as 'sandbox' | 'production')}
-                >
-                  <option value="production">Production ($0 Free Trial — Up to 10 Live Real Banks)</option>
-                  <option value="sandbox">Sandbox ($0 Free — Instant Test Banks)</option>
-                </select>
-              </div>
-              <div className="field">
-                <label>Plaid Client ID</label>
-                <input
-                  className="input mono"
-                  placeholder={status?.plaid.clientIdPreview || 'Paste client_id'}
-                  value={plaidClientId}
-                  onChange={(e) => setPlaidClientId(e.target.value)}
-                />
-              </div>
-            </div>
-            <div className="field">
-              <label>Plaid Secret</label>
-              <input
-                type="password"
-                className="input mono"
-                placeholder="Encrypted with AES-256-GCM on save"
-                value={plaidSecret}
-                onChange={(e) => setPlaidSecret(e.target.value)}
-              />
-            </div>
-
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={busy || !plaidClientId.trim() || !plaidSecret.trim()}
-                onClick={savePlaid}
-              >
-                Save Encrypted Keys
-              </button>
-              <button
-                type="button"
-                className="btn btn-emerald"
-                disabled={busy || !status?.plaid.configured}
-                onClick={launchPlaidLink}
-              >
-                Open Bank Login (Plaid Link)
-              </button>
-              {status?.plaid.configured && status.plaid.env === 'sandbox' && (
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={busy}
-                  onClick={handlePlaidSandboxQuickLink}
-                >
-                  1-Click Sandbox Test Bank
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* 2. SimpleFIN Bridge (16,000+ Banks via 1 Token) */}
-        <div id="sec-simplefin" className="card">
-          <div className="card-header">
-            <div className="card-title">
-              <Link2 size={16} color="#10b981" /> SimpleFIN Bridge (No API Keys Needed)
-              <span className="pill pill-fuzzy">$1.50/mo · Easiest 1-Token Setup</span>
-            </div>
-            {status && status.simplefin.connections.length > 0 && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={busy}
-                onClick={handleSimpleFinSync}
-              >
-                <RefreshCw size={13} /> Sync Now
-              </button>
-            )}
-          </div>
-          <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 10 }}>
-            Syncs 16,000+ US &amp; Canadian credit cards, banks, and brokerages via MX ($1.50/mo)
-            with a single paste-once Setup Token — no developer keys needed.
-          </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-            <a
-              href="https://beta-bridge.simplefin.org/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-sm"
-              style={{ textDecoration: 'none' }}
-            >
-              <ExternalLink size={13} /> 1. Open SimpleFIN Bridge
-            </a>
-            <a
-              href="https://beta-bridge.simplefin.org/simplefin/create"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-sm"
-              style={{ textDecoration: 'none' }}
-            >
-              <ExternalLink size={13} /> 2. Get Setup Token
-            </a>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div className="field">
-              <label>Connection Label</label>
-              <input
-                className="input"
-                value={sfinLabel}
-                onChange={(e) => setSfinLabel(e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label>Paste Base64 SimpleFIN Setup Token</label>
-              <input
-                className="input mono"
-                placeholder="aHR0cHM6Ly9iZXRhLWJyaWRnZS5zaW1wbGVmaW4ub3JnL..."
-                value={sfinToken}
-                onChange={(e) => setSfinToken(e.target.value)}
-              />
-            </div>
-            <button
-              type="button"
-              className="btn btn-emerald"
-              disabled={busy || !sfinToken.trim()}
-              onClick={handleSimpleFinClaim}
-            >
-              <Shield size={14} /> Claim Token &amp; Encrypt in Vault
-            </button>
-
-            {status && status.simplefin.connections.length > 0 && (
-              <div style={{ marginTop: 6, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
-                {status.simplefin.connections.map((c) => (
-                  <div key={c.id} style={{ fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <CheckCircle2 size={14} color="#10b981" /> {c.label} (encrypted)
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* 3. Add ANY Manual / Non-Plaid Financial, P2P Cash, or BNPL Service */}
-        <div id="sec-manual" className="card">
-          <div className="card-header">
-            <div className="card-title">
-              <Plus size={16} color="#06b6d4" /> Add Any Finance, Cash, or BNPL Service
-              <span className="pill pill-fuzzy">No Plaid Required</span>
+              <Plus size={16} color="#818cf8" /> Add Any Account, Card, Cash, or Loan
             </div>
           </div>
           <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 10 }}>
-            Add <strong>PayPal, Venmo, Cash App, Apple Cash, Affirm, Klarna, Afterpay</strong>,
-            Apple Card, credit unions, cash, or any other finance/asset service in 1 click — then
-            import its CSV statement below or log transactions directly.
+            Tap a quick preset below or type your own — takes 10 seconds.
           </p>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
@@ -1150,8 +762,8 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
                 type="button"
                 className="btn btn-sm"
                 style={{
-                  fontSize: 11.5,
-                  borderColor: manualAcct.institution === p.inst && manualAcct.name === p.name ? p.color : undefined,
+                  fontSize: 12,
+                  borderColor: manualAcct.name === p.name ? p.color : undefined,
                 }}
                 onClick={() =>
                   setManualAcct((prev) => ({
@@ -1172,20 +784,20 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
           <form onSubmit={handleAddManualAccount} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div className="form-grid">
               <div className="field">
-                <label>Account / Card Name</label>
+                <label>Account Name</label>
                 <input
                   className="input"
-                  placeholder="e.g., Apple Card or Local Credit Union"
+                  placeholder="e.g., Chase Checking or Sapphire Card"
                   value={manualAcct.name}
                   onChange={(e) => setManualAcct({ ...manualAcct, name: e.target.value })}
                   required
                 />
               </div>
               <div className="field">
-                <label>Institution</label>
+                <label>Bank / Service</label>
                 <input
                   className="input"
-                  placeholder="e.g., Goldman Sachs / Navy Federal"
+                  placeholder="e.g., Chase, Venmo, Physical Cash"
                   value={manualAcct.institution}
                   onChange={(e) => setManualAcct({ ...manualAcct, institution: e.target.value })}
                   required
@@ -1201,15 +813,15 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
                   value={manualAcct.type}
                   onChange={(e) => setManualAcct({ ...manualAcct, type: e.target.value })}
                 >
-                  <option value="credit">Credit Card (Debt)</option>
-                  <option value="loan">Loan / Mortgage / Auto (Debt)</option>
-                  <option value="cash">Cash on Hand / Safe / Wallet (Liquid Asset)</option>
-                  <option value="depository">Checking / Savings / Venmo / PayPal (Liquid Asset)</option>
-                  <option value="investment">Brokerage / Stocks (Investment Asset)</option>
-                  <option value="retirement">401(k) / IRA / HSA (Retirement Asset)</option>
-                  <option value="crypto">Crypto / Precious Metals (Asset)</option>
-                  <option value="property">Home / Real Estate / Vehicle (Property Asset)</option>
-                  <option value="other_asset">Gift Card / Collectible / IOU / Misc Thing of Value</option>
+                  <option value="depository">Checking / Savings / Venmo / PayPal</option>
+                  <option value="credit">Credit Card</option>
+                  <option value="cash">Cash on Hand / Wallet / Tips</option>
+                  <option value="loan">Mortgage / Auto / BNPL Loan</option>
+                  <option value="investment">Brokerage / Stocks</option>
+                  <option value="retirement">401(k) / IRA / HSA</option>
+                  <option value="crypto">Crypto / Metals</option>
+                  <option value="property">Home / Vehicle</option>
+                  <option value="other_asset">Gift Card / Other Asset</option>
                 </select>
               </div>
               <div className="field">
@@ -1229,7 +841,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
             {(manualAcct.type === 'credit' || manualAcct.type === 'loan') && (
               <div className="form-grid">
                 <div className="field">
-                  <label>Credit Limit ($)</label>
+                  <label>Credit Limit (optional)</label>
                   <input
                     type="number"
                     className="input mono"
@@ -1239,7 +851,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
                   />
                 </div>
                 <div className="field">
-                  <label>APR (%) & Last 4</label>
+                  <label>APR % &amp; Last 4 Digits (optional)</label>
                   <div style={{ display: 'flex', gap: 6 }}>
                     <input
                       type="number"
@@ -1252,7 +864,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
                     />
                     <input
                       className="input mono"
-                      style={{ width: 78 }}
+                      style={{ width: 82 }}
                       maxLength={4}
                       placeholder="Last 4"
                       value={manualAcct.mask}
@@ -1263,215 +875,218 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
               </div>
             )}
 
-            <button type="submit" className="btn btn-primary" disabled={busy}>
-              <Plus size={14} /> Add Non-Plaid Account
-            </button>
+            <div>
+              <button type="submit" className="btn btn-primary" disabled={busy}>
+                <Plus size={14} /> Add Account
+              </button>
+            </div>
           </form>
         </div>
+      )}
 
-        {/* 4. Shopping Accounts (Amazon, Target, Costco, Walmart, Home Depot) */}
-        <div className="card" style={{ borderColor: 'rgba(245, 158, 11, 0.35)' }}>
-          <div className="card-header">
-            <div className="card-title">
-              <ShoppingBag size={16} color="#f59e0b" /> Shopping Accounts (Amazon & Big-Box)
-              <span className="pill pill-amazon">Exact Item Unpacking</span>
-            </div>
+      {/* Shopping Receipts Shortcut */}
+      <div className="card" style={{ marginBottom: 16 }}>
+        <div className="card-header" style={{ marginBottom: 6, flexWrap: 'wrap', gap: 8 }}>
+          <div className="card-title">
+            <ShoppingBag size={16} color="#f59e0b" /> Amazon, Target, Costco &amp; Walmart Receipts
           </div>
-          <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 12 }}>
-            For maximum security (you never hand over your Amazon or Target password), export your
-            order history using the official links below and drop it into{' '}
-            <strong>Receipts</strong> — Liquid Money automatically fuzzy-matches every charge
-            (including split shipments) to exact products bought:
-          </p>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8, marginBottom: 14 }}>
-            <a
-              href="https://www.amazon.com/hz/privacy-central/data-requests/preview.html"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-sm"
-              style={{ textDecoration: 'none', justifyContent: 'space-between' }}
-            >
-              <span>Amazon Data Export</span> <ExternalLink size={12} />
-            </a>
-            <a
-              href="https://www.amazon.com/gp/css/order-history"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-sm"
-              style={{ textDecoration: 'none', justifyContent: 'space-between' }}
-            >
-              <span>Amazon Orders</span> <ExternalLink size={12} />
-            </a>
-            <a
-              href="https://www.target.com/orders"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-sm"
-              style={{ textDecoration: 'none', justifyContent: 'space-between' }}
-            >
-              <span>Target Orders</span> <ExternalLink size={12} />
-            </a>
-            <a
-              href="https://www.costco.com/OrderStatusCmd"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-sm"
-              style={{ textDecoration: 'none', justifyContent: 'space-between' }}
-            >
-              <span>Costco Orders</span> <ExternalLink size={12} />
-            </a>
-            <a
-              href="https://www.walmart.com/orders"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-sm"
-              style={{ textDecoration: 'none', justifyContent: 'space-between' }}
-            >
-              <span>Walmart Orders</span> <ExternalLink size={12} />
-            </a>
-            <a
-              href="https://www.homedepot.com/myaccount/order-history"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-sm"
-              style={{ textDecoration: 'none', justifyContent: 'space-between' }}
-            >
-              <span>Home Depot Orders</span> <ExternalLink size={12} />
-            </a>
-          </div>
-
           {onNavigate && (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => onNavigate('receipts')}
-            >
-              <ShoppingBag size={14} /> Open Receipts & Amazon Importer →
+            <button type="button" className="btn btn-sm" onClick={() => onNavigate('receipts')}>
+              Open Receipts →
             </button>
           )}
         </div>
+        <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0 }}>
+          Want to see the exact items inside your Amazon or big-box charges? Drop your order export
+          into <strong>Receipts</strong> and Liquid Money matches every item automatically.
+        </p>
+      </div>
 
-        {/* 5. Universal CSV / OFX / QFX Statement Importer */}
-        <div id="sec-csv" className="card card-expanded-span">
-          <div className="card-header">
-            <div className="card-title">
-              <Upload size={16} color="#f59e0b" /> Universal CSV / OFX / QFX Statement Importer
+      {/* Collapsible Advanced / Optional Live Bank Sync Drawer (Hidden by Default!) */}
+      <div className="card" style={{ opacity: showAdvanced ? 1 : 0.88 }}>
+        <button
+          type="button"
+          onClick={() => setShowAdvanced((v) => !v)}
+          style={{
+            width: '100%',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            background: 'none',
+            border: 'none',
+            color: 'inherit',
+            cursor: 'pointer',
+            padding: 0,
+            textAlign: 'left',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {showAdvanced ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+            <span style={{ fontWeight: 700, fontSize: 14 }}>
+              Advanced: Optional Automatic Bank Feed (SimpleFIN / Developer Plaid)
+            </span>
+          </div>
+          <span className="pill pill-fuzzy">
+            {totalLiveConnections > 0 ? `${totalLiveConnections} Connected` : 'Optional'}
+          </span>
+        </button>
+
+        {showAdvanced && (
+          <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0, lineHeight: 1.5 }}>
+              Because Liquid Money has no company server storing your bank logins, automatic bank
+              feeds require an external bridge: <strong>SimpleFIN</strong> is the easiest consumer
+              option ($1.50/mo — add your banks on SimpleFIN&apos;s website and paste 1 code below).
+              <strong> Plaid</strong> is for technical/developer users who have their own Plaid API keys.
+            </p>
+
+            {/* SimpleFIN (Consumer-friendly 1-code bridge) */}
+            <div style={{ padding: 14, borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+                <strong style={{ fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Link2 size={15} color="#10b981" /> SimpleFIN Bridge ($1.50/mo · Easiest Auto-Sync)
+                </strong>
+                {status && status.simplefin.connections.length > 0 && (
+                  <button type="button" className="btn btn-sm" disabled={busy} onClick={handleSimpleFinSync}>
+                    <RefreshCw size={13} /> Sync Now
+                  </button>
+                )}
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                <a
+                  href="https://beta-bridge.simplefin.org/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-sm"
+                  style={{ textDecoration: 'none' }}
+                >
+                  1. Add Your Banks on SimpleFIN <ExternalLink size={12} />
+                </a>
+                <a
+                  href="https://beta-bridge.simplefin.org/simplefin/create"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-sm"
+                  style={{ textDecoration: 'none' }}
+                >
+                  2. Copy Setup Token <ExternalLink size={12} />
+                </a>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                <input
+                  className="input mono"
+                  style={{ flex: '1 1 240px' }}
+                  placeholder="Paste SimpleFIN Setup Token here..."
+                  value={sfinToken}
+                  onChange={(e) => setSfinToken(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn btn-emerald btn-sm"
+                  disabled={busy || !sfinToken.trim()}
+                  onClick={handleSimpleFinClaim}
+                >
+                  <Shield size={13} /> Connect SimpleFIN
+                </button>
+              </div>
+              {status && status.simplefin.connections.length > 0 && (
+                <div style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {status.simplefin.connections.map((c) => (
+                    <span key={c.id} className="pill pill-credit">
+                      <CheckCircle2 size={11} /> {c.label}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Optional Phone Relay URL (only in Static PWA mode) */}
+            {status?.staticPwaMode && (
+              <div style={{ padding: 14, borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
+                <strong style={{ fontSize: 13.5, display: 'block', marginBottom: 4 }}>
+                  Phone Bank-Sync Relay URL (Required on Phones for SimpleFIN / Plaid)
+                </strong>
+                <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>
+                  See <code>cloudflare-worker/README.md</code> for the free 1-minute Cloudflare Worker relay.
+                </p>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <input
+                    className="input"
+                    style={{ flex: '1 1 240px' }}
+                    placeholder="https://liquid-money-relay.<your-name>.workers.dev"
+                    value={relayUrl}
+                    onChange={(e) => setRelayUrl(e.target.value)}
+                  />
+                  <button type="button" className="btn btn-sm" disabled={busy} onClick={saveRelayUrl}>
+                    Save Relay URL
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Developer Plaid Keys */}
+            <div style={{ padding: 14, borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+                <strong style={{ fontSize: 13.5 }}>Developer Option: Bring Your Own Plaid API Keys</strong>
+                {status && status.plaid.connections.length > 0 && (
+                  <button type="button" className="btn btn-sm" disabled={busy} onClick={handlePlaidSync}>
+                    <RefreshCw size={13} /> Sync Plaid
+                  </button>
+                )}
+              </div>
+              <div className="form-grid" style={{ marginBottom: 8 }}>
+                <select
+                  className="select"
+                  value={plaidEnv}
+                  onChange={(e) => setPlaidEnv(e.target.value as 'sandbox' | 'production')}
+                >
+                  <option value="production">Production (Free 10-Bank Trial)</option>
+                  <option value="sandbox">Sandbox (Test)</option>
+                </select>
+                <input
+                  className="input mono"
+                  placeholder={status?.plaid.clientIdPreview || 'Plaid client_id'}
+                  value={plaidClientId}
+                  onChange={(e) => setPlaidClientId(e.target.value)}
+                />
+                <input
+                  type="password"
+                  className="input mono"
+                  placeholder="Plaid secret"
+                  value={plaidSecret}
+                  onChange={(e) => setPlaidSecret(e.target.value)}
+                />
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={busy || !plaidClientId.trim() || !plaidSecret.trim()}
+                  onClick={savePlaid}
+                >
+                  Save Keys
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-emerald"
+                  disabled={busy || !status?.plaid.configured}
+                  onClick={launchPlaidLink}
+                >
+                  Open Bank Login (Plaid Link)
+                </button>
+                <a
+                  href="https://dashboard.plaid.com/developers/keys"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-sm"
+                  style={{ textDecoration: 'none' }}
+                >
+                  Plaid Keys Portal <ExternalLink size={12} />
+                </a>
+              </div>
             </div>
           </div>
-          <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 10 }}>
-            Download a CSV or OFX/QFX statement from any bank, card, or finance service (Chase,
-            Amex, Apple Card, PayPal, Venmo, Cash App, Affirm, credit unions) and import it directly
-            into any manual or synced account above.
-          </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-            {[
-              { name: 'Chase Login', url: 'https://secure.chase.com/' },
-              { name: 'Bank of America', url: 'https://www.bankofamerica.com/' },
-              { name: 'Capital One', url: 'https://myaccounts.capitalone.com/' },
-              { name: 'American Express', url: 'https://www.americanexpress.com/en-us/account/login' },
-              { name: 'Citi Cards', url: 'https://online.citi.com/' },
-              { name: 'Wells Fargo', url: 'https://connect.secure.wellsfargo.com/' },
-              { name: 'Discover', url: 'https://portal.discover.com/' },
-            ].map((b) => (
-              <a
-                key={b.name}
-                href={b.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn btn-sm"
-                style={{ textDecoration: 'none' }}
-              >
-                {b.name} <ExternalLink size={12} />
-              </a>
-            ))}
-            <a
-              href="https://www.paypal.com/myaccount/statements/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-sm"
-              style={{ textDecoration: 'none' }}
-            >
-              <ExternalLink size={12} /> PayPal CSV Statements
-            </a>
-            <a
-              href="https://account.venmo.com/statement"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-sm"
-              style={{ textDecoration: 'none' }}
-            >
-              <ExternalLink size={12} /> Venmo CSV Statements
-            </a>
-            <a
-              href="https://cash.app/account/activity"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-sm"
-              style={{ textDecoration: 'none' }}
-            >
-              <ExternalLink size={12} /> Cash App CSV Activity
-            </a>
-            <a
-              href="https://www.affirm.com/dashboard"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-sm"
-              style={{ textDecoration: 'none' }}
-            >
-              <ExternalLink size={12} /> Affirm Loans Dashboard
-            </a>
-          </div>
-
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', marginBottom: 12 }}>
-            <div className="field" style={{ minWidth: 260 }}>
-              <label>Target Account / Credit Card</label>
-              <select
-                className="select"
-                value={stmtAccountId}
-                onChange={(e) => setStmtAccountId(e.target.value)}
-              >
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name} {a.mask ? `(••${a.mask})` : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="field">
-              <label>Upload CSV / OFX / QFX File</label>
-              <input type="file" accept=".csv,.ofx,.qfx,.txt" onChange={handleStatementFile} />
-            </div>
-
-            <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13, marginTop: 18 }}>
-              <input
-                type="checkbox"
-                checked={invertSign}
-                onChange={(e) => setInvertSign(e.target.checked)}
-              />
-              Negative numbers are purchases/debits (Chase/BofA/Checking style)
-            </label>
-          </div>
-
-          <textarea
-            className="textarea"
-            placeholder="Paste CSV or OFX statement rows here (e.g., Date,Description,Amount)..."
-            value={stmtContent}
-            onChange={(e) => setStmtContent(e.target.value)}
-          />
-
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={busy || !stmtContent.trim() || !stmtAccountId}
-              onClick={handleStatementImport}
-            >
-              <Upload size={14} /> Import & Normalize Transactions
-            </button>
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Clear Sample / Start Fresh Confirmation Modal */}
@@ -1479,11 +1094,10 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
         <div className="modal-backdrop" onClick={() => setShowClearModal(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <h3 style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>
-              Clear Example Data &amp; Start Fresh
+              Clear Sample Data &amp; Start Fresh
             </h3>
             <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 16 }}>
-              Choose how cleanly you want to reset your vault. In both options, your{' '}
-              <strong>master passphrase, passkeys, and saved Teller/Plaid/SimpleFIN API keys remain safely intact</strong>.
+              Your passphrase, passkeys, and settings stay intact.
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <button
@@ -1496,7 +1110,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
                 <span style={{ textAlign: 'left' }}>
                   <strong>Clear Sample Data Only</strong>
                   <span style={{ display: 'block', fontSize: 11.5, opacity: 0.85 }}>
-                    Removes only pre-loaded example accounts, transactions &amp; receipts; keeps anything you added.
+                    Removes example accounts &amp; transactions; keeps anything you added.
                   </span>
                 </span>
                 <Trash2 size={16} />
@@ -1510,9 +1124,9 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
                 onClick={() => handleClearData('all')}
               >
                 <span style={{ textAlign: 'left' }}>
-                  <strong>Wipe All Financial Records (100% Blank Slate)</strong>
+                  <strong>Wipe All Records (100% Blank Slate)</strong>
                   <span style={{ display: 'block', fontSize: 11.5, opacity: 0.85 }}>
-                    Removes every account, transaction, receipt, budget &amp; score so you can start completely from scratch.
+                    Removes every account, transaction, receipt &amp; budget so you can start completely fresh.
                   </span>
                 </span>
                 <Trash2 size={16} />

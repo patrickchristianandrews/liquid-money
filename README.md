@@ -49,19 +49,15 @@ Most popular budgeting apps store your bank credentials, balances, and every sin
 
 ---
 
-## 🏦 All 7 Ways to Connect Your Accounts (Choose What's Easiest!)
+## 🏦 3 Simple, Free Ways to Add Your Spending & Accounts
 
-Liquid Money gives you **every practical option** — including **5 completely free (`$0/mo`) ways** — so you never have to pay a monthly bank-sync fee unless you want to. Once connected, live bank logins **stay connected and automatically refresh** every time you reopen the app.
+Liquid Money is designed for everyday people — **no API keys, no developer portals, and no monthly fees**:
 
-| Method | Cost | How Automatic? | Best For |
-| --- | --- | --- | --- |
-| **1. Plaid Link (Official Bank-App OAuth)** | **\$0/mo Free Trial** *(up to 10 live U.S./CA banks)* | **Stays Connected · Auto-Refreshes on Reopen** | Signing into Chase, Citi, BofA, Capital One, Amex, Wells Fargo & brokerages through your bank's official OAuth app login screen (includes real credit limits & APRs). Free Trial at [dashboard.plaid.com/signup](https://dashboard.plaid.com/signup) (+ optional free Cloudflare Worker relay on phones; see [`cloudflare-worker/README.md`](cloudflare-worker/README.md)). |
-| **2. iPhone Apple Pay Auto-Log** | **\$0/mo Forever** | **Automatic on Every Tap** | Zero-server automatic logging via iPhone's built-in **Shortcuts → Apple Pay Transaction** automation across every card in Apple Wallet. |
-| **3. Android Share & Alert Auto-Log** | **\$0/mo Forever** | **Automatic on Bank Alerts / 1-Tap Share** | Built-in **Share → Liquid Money** for any bank SMS/email, OR fully automatic capture of Google Wallet / Chase / Citi / Amex push notifications via **Samsung Routines** or free **MacroDroid**. |
-| **4. Smart Paste Bank Alerts** | **\$0/mo Forever** | **1-Tap Copy-Paste** | Pasting any bank SMS/email alert or copied activity lines — auto-matches the card, merchant, amount, category & skips duplicates. |
-| **5. Universal CSV / OFX / QFX + Receipts** | **\$0/mo Forever** | **Works Offline With 100% of Banks** | Any U.S. bank, credit union, Apple Card, PayPal, Venmo, Cash App, Affirm, plus itemized **Amazon, Target, Costco, Walmart & Home Depot** receipts. |
-| **6. SimpleFIN Bridge** | **\$1.50/mo** *(optional)* | **Stays Connected · Auto-Refreshes on Reopen** | Easiest 1-token setup covering **16,000+ U.S. & Canadian banks and brokerages** via MX (zero developer keys needed). |
-| **7. Manual Accounts & Cash Tips** | **\$0/mo Forever** | **Instant Cash & Asset Tracking** | Tracking **Cash on Hand**, **Server Cash Tips**, PayPal/Venmo, BNPL, mortgages, crypto, gift cards & misc assets. |
+1. **📱 Automatic on Your Phone (\$0 Forever)** — Auto-log every **iPhone Apple Pay** tap (using Apple's built-in Shortcuts app), **Share → Liquid Money** on Android (or auto-capture bank push alerts), or paste any bank text/email alert.
+2. **📄 Upload From Any Bank (\$0 Forever)** — Download a CSV/OFX file from Chase, Citi, Bank of America, Capital One, Amex, Wells Fargo, Venmo, PayPal, or any bank and upload it in 1 tap (plus itemized Amazon, Target, Costco & Walmart receipts).
+3. **💵 Add Any Account, Card, or Cash (\$0 Forever)** — Add checking, savings, credit cards, Cash on Hand, Server Cash Tips, Venmo, PayPal, Affirm, or mortgages in 10 seconds.
+
+> *Optional **Advanced Live Bank Sync** (SimpleFIN Bridge `\$1.50/mo` or bring-your-own Plaid developer keys) is also built in and tucked cleanly inside the collapsed **Advanced** section.*
 
 ---
 
