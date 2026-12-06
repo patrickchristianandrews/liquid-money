@@ -1,11 +1,11 @@
 {
-  "appVersion": "1.2.1",
+  "appVersion": "1.2.2",
   "rulesVersion": "2026.1",
   "releasedAt": "2026-12-05",
   "highlights": [
-    "Fixed all static PWA pages (Connect Banks, Security & Backups, Receipts, Stores) + added ErrorBoundary protection",
-    "Prevented mobile pull-down-to-refresh logout + added automatic session resume & on-device Face ID / Touch ID Passkeys",
-    "Added 1-tap Connect Banks mobile button, bank portal login shortcuts, and live SimpleFIN/Plaid support via free stateless Cloudflare Relay",
-    "All 50 U.S. States + DC income tax & state payroll/PFML rates + Cash Tips tracker + Upcoming Bills Due reminders"
+    "Tap-to-Auto-Connect Bank Grid (Chase, Citi, BofA, Capital One, Amex, Wells Fargo, Discover, Fidelity, PayPal, Venmo)",
+    "Persistent bank connections now automatically refresh balances & transactions whenever you reopen or resume the app",
+    "Instant initial sync on Plaid Link & SimpleFIN bank connection",
+    "Mobile pull-to-refresh protection, automatic session resume, and on-device Face ID / Touch ID Passkeys"
   ]
 }

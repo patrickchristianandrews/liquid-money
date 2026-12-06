@@ -99,6 +99,9 @@ export default function App() {
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [bankSyncState, setBankSyncState] = useState<'idle' | 'syncing' | 'synced'>('idle');
+  const [lastSyncSummary, setLastSyncSummary] = useState<string | null>(null);
+  const lastAutoSyncAttemptRef = React.useRef<number>(0);
 
   useEffect(() => {
     const onInstall = (e: Event) => {
@@ -130,11 +133,63 @@ export default function App() {
     checkAuth();
   }, [checkAuth]);
 
+  const runAutoSyncOnResume = useCallback(
+    async (force = false) => {
+      const now = Date.now();
+      // Throttle background resume syncs to every 10 minutes unless forced on initial unlock
+      if (!force && now - lastAutoSyncAttemptRef.current < 10 * 60 * 1000) return;
+      lastAutoSyncAttemptRef.current = now;
+      try {
+        setBankSyncState('syncing');
+        const res = await api<{
+          connectedCount: number;
+          accounts: number;
+          transactions: number;
+        }>('/connectors/auto-sync', { method: 'POST' });
+        if (res.connectedCount > 0) {
+          setBankSyncState('synced');
+          setLastSyncSummary(
+            res.transactions > 0
+              ? `Synced +${res.transactions} new tx`
+              : `Auto-synced ${res.accounts} acct${res.accounts === 1 ? '' : 's'}`
+          );
+          await loadOverview();
+        } else {
+          setBankSyncState('idle');
+        }
+      } catch {
+        setBankSyncState('idle');
+      }
+    },
+    [loadOverview]
+  );
+
   useEffect(() => {
     if (auth?.authenticated) {
       loadOverview();
+      runAutoSyncOnResume(true);
     }
-  }, [auth?.authenticated, loadOverview]);
+  }, [auth?.authenticated, loadOverview, runAutoSyncOnResume]);
+
+  // Automatically refresh all connected banks whenever the user reopens/resumes the phone app
+  useEffect(() => {
+    if (!auth?.authenticated) return;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        loadOverview();
+        runAutoSyncOnResume(false);
+      }
+    };
+    const onFocus = () => {
+      runAutoSyncOnResume(false);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [auth?.authenticated, loadOverview, runAutoSyncOnResume]);
 
   const handleLock = async () => {
     await api('/auth/lock', { method: 'POST' });
@@ -286,7 +341,14 @@ export default function App() {
           <div>
             <div style={{ fontWeight: 700, fontSize: 15 }}>Liquid Money</div>
             {auth.currentUser && (
-              <div style={{ fontSize: 11, color: '#10b981' }}>@{auth.currentUser.username}</div>
+              <div style={{ fontSize: 11, color: '#10b981' }}>
+                @{auth.currentUser.username}
+                {bankSyncState === 'syncing'
+                  ? ' · Syncing banks...'
+                  : lastSyncSummary
+                    ? ` · ${lastSyncSummary}`
+                    : ''}
+              </div>
             )}
           </div>
         </div>

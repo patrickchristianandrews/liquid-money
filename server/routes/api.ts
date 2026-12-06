@@ -2250,6 +2250,47 @@ apiRouter.post('/connectors/simplefin/sync', async (_req, res) => {
   }
 });
 
+apiRouter.post('/connectors/auto-sync', async (_req, res) => {
+  const db = getDb();
+  const plaidCount = (db.prepare("SELECT COUNT(*) as c FROM vault_secrets WHERE provider = 'plaid_item'").get() as { c: number }).c;
+  const sfinCount = (db.prepare("SELECT COUNT(*) as c FROM vault_secrets WHERE provider = 'simplefin'").get() as { c: number }).c;
+  if (plaidCount === 0 && sfinCount === 0) {
+    res.json({ ok: true, connectedCount: 0, accounts: 0, transactions: 0 });
+    return;
+  }
+  let accounts = 0;
+  let transactions = 0;
+  const errors: string[] = [];
+  if (plaidCount > 0) {
+    try {
+      const p = await syncAllPlaidItems();
+      accounts += p.accounts;
+      transactions += p.transactions;
+    } catch (err) {
+      errors.push((err as Error).message);
+    }
+  }
+  if (sfinCount > 0) {
+    try {
+      const s = await syncAllSimpleFin();
+      accounts += s.accounts;
+      transactions += s.transactions;
+    } catch (err) {
+      errors.push((err as Error).message);
+    }
+  }
+  const now = new Date().toISOString();
+  setMeta('last_auto_sync', now);
+  res.json({
+    ok: true,
+    connectedCount: plaidCount + sfinCount,
+    accounts,
+    transactions,
+    lastAutoSync: now,
+    errors,
+  });
+});
+
 apiRouter.post('/connectors/statement/import', (req, res) => {
   try {
     const { accountId, content, format, invertSign } = req.body as {

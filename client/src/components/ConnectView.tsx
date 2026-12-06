@@ -62,6 +62,27 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
   const [sfinToken, setSfinToken] = useState('');
   const [sfinLabel, setSfinLabel] = useState('My Personal Banks');
   const [relayUrl, setRelayUrl] = useState('');
+  const [selectedBank, setSelectedBank] = useState<{
+    name: string;
+    portalUrl: string;
+    color: string;
+    supportsAutoSync: boolean;
+  } | null>(null);
+
+  const POPULAR_BANKS = [
+    { name: 'Chase', portalUrl: 'https://secure.chase.com/', color: '#2563eb', supportsAutoSync: true },
+    { name: 'Citi', portalUrl: 'https://online.citi.com/', color: '#0284c7', supportsAutoSync: true },
+    { name: 'Bank of America', portalUrl: 'https://www.bankofamerica.com/', color: '#dc2626', supportsAutoSync: true },
+    { name: 'Capital One', portalUrl: 'https://myaccounts.capitalone.com/', color: '#0f766e', supportsAutoSync: true },
+    { name: 'American Express', portalUrl: 'https://www.americanexpress.com/en-us/account/login', color: '#0ea5e9', supportsAutoSync: true },
+    { name: 'Wells Fargo', portalUrl: 'https://connect.secure.wellsfargo.com/', color: '#d97706', supportsAutoSync: true },
+    { name: 'Discover', portalUrl: 'https://portal.discover.com/', color: '#ea580c', supportsAutoSync: true },
+    { name: 'Fidelity', portalUrl: 'https://www.fidelity.com/', color: '#16a34a', supportsAutoSync: true },
+    { name: 'PayPal', portalUrl: 'https://www.paypal.com/myaccount/statements/', color: '#3b82f6', supportsAutoSync: true },
+    { name: 'Venmo', portalUrl: 'https://account.venmo.com/statement', color: '#06b6d4', supportsAutoSync: true },
+    { name: 'Cash App', portalUrl: 'https://cash.app/account/activity', color: '#22c55e', supportsAutoSync: false },
+    { name: 'Affirm', portalUrl: 'https://www.affirm.com/dashboard', color: '#6366f1', supportsAutoSync: false },
+  ];
 
   // Non-Plaid / Manual Account form right inside Connect Accounts!
   const [manualAcct, setManualAcct] = useState({
@@ -321,6 +342,38 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
       );
     });
 
+  const handleAutoSyncAll = () =>
+    runAction(async () => {
+      const res = await api<{
+        connectedCount: number;
+        accounts: number;
+        transactions: number;
+        errors?: string[];
+      }>('/connectors/auto-sync', { method: 'POST' });
+      if (res.connectedCount === 0) {
+        setNotice('No live bank connections yet — tap any bank below to auto-connect!');
+        return;
+      }
+      if (res.errors && res.errors.length > 0) {
+        setError(res.errors.join(' | '));
+      }
+      setNotice(
+        `Refreshed ${res.connectedCount} persistent bank connection(s): ${res.accounts} account(s), ${res.transactions} new transaction(s).`
+      );
+    });
+
+  const handleBankTileClick = (bank: {
+    name: string;
+    portalUrl: string;
+    color: string;
+    supportsAutoSync: boolean;
+  }) => {
+    setSelectedBank(bank);
+    setSfinLabel(`${bank.name} & Linked Banks`);
+    setError(null);
+    setNotice(null);
+  };
+
   return (
     <div>
       <div className="page-header">
@@ -348,6 +401,125 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
 
       {notice && <div className="alert-banner alert-success">{notice}</div>}
       {error && <div className="alert-banner alert-error">{error}</div>}
+
+      {/* Tap-to-Auto-Connect Popular Banks & Services (Persistent Login + Auto-Refresh on Reopen) */}
+      <div className="card" style={{ marginBottom: 16, borderColor: 'rgba(16, 185, 129, 0.35)' }}>
+        <div className="card-header" style={{ flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <div className="card-title">
+              <Link2 size={16} color="#10b981" /> Auto-Connect Your Bank (Log In Once · Auto-Refreshes on Reopen)
+            </div>
+            <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 3 }}>
+              Tap any bank below to connect it automatically. Once linked, your encrypted connection
+              stays saved and automatically refreshes balances &amp; new transactions every time you reopen Liquid Money.
+            </p>
+          </div>
+          {status &&
+            status.plaid.connections.length + status.simplefin.connections.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-emerald btn-sm"
+                disabled={busy}
+                onClick={handleAutoSyncAll}
+              >
+                <RefreshCw size={13} /> Refresh All Connected Banks (
+                {status.plaid.connections.length + status.simplefin.connections.length})
+              </button>
+            )}
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(135px, 1fr))',
+            gap: 8,
+            marginBottom: selectedBank ? 14 : 4,
+          }}
+        >
+          {POPULAR_BANKS.map((bank) => {
+            const isSel = selectedBank?.name === bank.name;
+            return (
+              <button
+                key={bank.name}
+                type="button"
+                className="btn btn-sm"
+                onClick={() => handleBankTileClick(bank)}
+                style={{
+                  justifyContent: 'flex-start',
+                  padding: '9px 11px',
+                  borderColor: isSel ? bank.color : undefined,
+                  background: isSel ? 'rgba(99, 102, 241, 0.16)' : undefined,
+                }}
+              >
+                <span className="account-dot" style={{ background: bank.color, flexShrink: 0 }} />
+                <span style={{ fontWeight: 600, fontSize: 12.5 }}>{bank.name}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {selectedBank && (
+          <div
+            style={{
+              padding: 14,
+              borderRadius: 11,
+              background: 'var(--bg-subtle)',
+              border: `1px solid ${selectedBank.color}`,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span className="account-dot" style={{ background: selectedBank.color }} />
+                <strong style={{ fontSize: 14 }}>Auto-Connect {selectedBank.name}</strong>
+                <span className="pill pill-credit">Stays Connected · Auto-Refreshes</span>
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSelectedBank(null)}>
+                Close
+              </button>
+            </div>
+            <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 12, lineHeight: 1.5 }}>
+              Sign in once through an authorized open-banking link so your encrypted read-only
+              connection stays active and refreshes automatically every time you reopen Liquid Money:
+            </p>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {status?.plaid.configured && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={busy}
+                  onClick={launchPlaidLink}
+                >
+                  <Link2 size={13} /> Sign in to {selectedBank.name} via Plaid Link
+                </button>
+              )}
+              <a
+                href="https://beta-bridge.simplefin.org/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-emerald btn-sm"
+                style={{ textDecoration: 'none' }}
+              >
+                <Link2 size={13} /> Auto-Connect {selectedBank.name} via SimpleFIN (1-Time Setup) <ExternalLink size={12} />
+              </a>
+              <a
+                href={selectedBank.portalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-sm"
+                style={{ textDecoration: 'none' }}
+              >
+                Or Open {selectedBank.name} for CSV/OFX <ExternalLink size={12} />
+              </a>
+            </div>
+            {!status?.plaid.configured && (
+              <div style={{ fontSize: 11.5, color: 'var(--text-dim)', marginTop: 8 }}>
+                Tip: After linking {selectedBank.name} in SimpleFIN, paste your one-time Setup Token into
+                the <strong>SimpleFIN Bridge</strong> box below — it stays connected and refreshes automatically on every reopen!
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Optional Free Stateless Bank-Sync Relay (only shown in 100% Serverless Static PWA mode) */}
       {status?.staticPwaMode && (

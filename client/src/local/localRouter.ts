@@ -1356,37 +1356,9 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
     return { link_token: json.link_token } as T;
   }
 
-  if (method === 'POST' && pathname === '/connectors/plaid/exchange') {
+  const runBrowserPlaidSync = async (): Promise<{ accounts: number; transactions: number }> => {
     const cfg = await getBrowserPlaidCfg();
-    if (!cfg) throw new Error('Plaid is not configured.');
-    const host = cfg.env === 'production' ? 'https://production.plaid.com' : 'https://sandbox.plaid.com';
-    const resp = await relayFetch(`${host}/item/public_token/exchange`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        client_id: cfg.clientId,
-        secret: cfg.secret,
-        public_token: String(body.publicToken || ''),
-      }),
-    });
-    const json = (await resp.json()) as { access_token?: string; item_id?: string; error_message?: string };
-    if (!resp.ok || !json.access_token) throw new Error(json.error_message || 'Plaid exchange failed.');
-    const enc = await encryptJsonWithActiveKey({
-      accessToken: json.access_token,
-      itemId: json.item_id,
-      institutionName: String(body.institutionName || 'Connected Bank'),
-    });
-    const now = new Date().toISOString();
-    db.prepare(`
-      INSERT INTO vault_secrets (id, provider, label, encrypted_payload, created_at, updated_at)
-      VALUES (?, 'plaid_item', ?, ?, ?, ?)
-    `).run(`plaid-${uuid().slice(0, 10)}`, String(body.institutionName || 'Connected Bank'), enc, now, now);
-    return finalize({ ok: true, synced: { accounts: 0, transactions: 0 } }) as Promise<T>;
-  }
-
-  if (method === 'POST' && pathname === '/connectors/plaid/sync') {
-    const cfg = await getBrowserPlaidCfg();
-    if (!cfg) throw new Error('Plaid is not configured.');
+    if (!cfg) return { accounts: 0, transactions: 0 };
     const host = cfg.env === 'production' ? 'https://production.plaid.com' : 'https://sandbox.plaid.com';
     const items = db.prepare("SELECT id, label, encrypted_payload FROM vault_secrets WHERE provider = 'plaid_item'").all() as Array<{
       id: string;
@@ -1478,9 +1450,105 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
         );
         totalTxs++;
       }
+      db.prepare('UPDATE vault_secrets SET updated_at = ? WHERE id = ?').run(now, item.id);
     }
-    reconcileAmazonTransactions();
-    return finalize({ ok: true, accounts: totalAccts, transactions: totalTxs }) as Promise<T>;
+    if (totalAccts > 0) reconcileAmazonTransactions();
+    return { accounts: totalAccts, transactions: totalTxs };
+  };
+
+  const runBrowserSimpleFinSync = async (): Promise<{ accounts: number; transactions: number }> => {
+    const items = db.prepare("SELECT id, encrypted_payload FROM vault_secrets WHERE provider = 'simplefin'").all() as Array<{
+      id: string;
+      encrypted_payload: string;
+    }>;
+    let accounts = 0;
+    let transactions = 0;
+    const now = new Date().toISOString();
+    for (const it of items) {
+      const dec = await decryptJsonWithActiveKey<{ accessUrl: string }>(it.encrypted_payload);
+      const r = await syncSimpleFinAccessUrl(dec.accessUrl);
+      accounts += r.accounts;
+      transactions += r.transactions;
+      db.prepare('UPDATE vault_secrets SET updated_at = ? WHERE id = ?').run(now, it.id);
+    }
+    return { accounts, transactions };
+  };
+
+  if (method === 'POST' && pathname === '/connectors/auto-sync') {
+    const plaidCount = (db.prepare("SELECT COUNT(*) as c FROM vault_secrets WHERE provider = 'plaid_item'").get() as { c: number }).c;
+    const sfinCount = (db.prepare("SELECT COUNT(*) as c FROM vault_secrets WHERE provider = 'simplefin'").get() as { c: number }).c;
+    if (plaidCount === 0 && sfinCount === 0) {
+      return { ok: true, connectedCount: 0, accounts: 0, transactions: 0, lastAutoSync: getMeta('last_auto_sync') } as T;
+    }
+    let accounts = 0;
+    let transactions = 0;
+    const errors: string[] = [];
+    if (plaidCount > 0) {
+      try {
+        const p = await runBrowserPlaidSync();
+        accounts += p.accounts;
+        transactions += p.transactions;
+      } catch (e) {
+        errors.push((e as Error).message);
+      }
+    }
+    if (sfinCount > 0) {
+      try {
+        const s = await runBrowserSimpleFinSync();
+        accounts += s.accounts;
+        transactions += s.transactions;
+      } catch (e) {
+        errors.push((e as Error).message);
+      }
+    }
+    const now = new Date().toISOString();
+    setMeta('last_auto_sync', now);
+    return finalize({
+      ok: true,
+      connectedCount: plaidCount + sfinCount,
+      accounts,
+      transactions,
+      lastAutoSync: now,
+      errors,
+    }) as Promise<T>;
+  }
+
+  if (method === 'POST' && pathname === '/connectors/plaid/exchange') {
+    const cfg = await getBrowserPlaidCfg();
+    if (!cfg) throw new Error('Plaid is not configured.');
+    const host = cfg.env === 'production' ? 'https://production.plaid.com' : 'https://sandbox.plaid.com';
+    const resp = await relayFetch(`${host}/item/public_token/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_id: cfg.clientId,
+        secret: cfg.secret,
+        public_token: String(body.publicToken || ''),
+      }),
+    });
+    const json = (await resp.json()) as { access_token?: string; item_id?: string; error_message?: string };
+    if (!resp.ok || !json.access_token) throw new Error(json.error_message || 'Plaid exchange failed.');
+    const enc = await encryptJsonWithActiveKey({
+      accessToken: json.access_token,
+      itemId: json.item_id,
+      institutionName: String(body.institutionName || 'Connected Bank'),
+    });
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO vault_secrets (id, provider, label, encrypted_payload, created_at, updated_at)
+      VALUES (?, 'plaid_item', ?, ?, ?, ?)
+    `).run(`plaid-${uuid().slice(0, 10)}`, String(body.institutionName || 'Connected Bank'), enc, now, now);
+    const synced = await runBrowserPlaidSync();
+    setMeta('last_auto_sync', now);
+    return finalize({ ok: true, synced }) as Promise<T>;
+  }
+
+  if (method === 'POST' && pathname === '/connectors/plaid/sync') {
+    const cfg = await getBrowserPlaidCfg();
+    if (!cfg) throw new Error('Plaid is not configured.');
+    const synced = await runBrowserPlaidSync();
+    setMeta('last_auto_sync', new Date().toISOString());
+    return finalize({ ok: true, ...synced }) as Promise<T>;
   }
 
   if (method === 'POST' && pathname === '/connectors/simplefin/claim') {
@@ -1499,22 +1567,14 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
       VALUES (?, 'simplefin', ?, ?, ?, ?)
     `).run(`sfin-${uuid().slice(0, 10)}`, label, enc, now, now);
     const synced = await syncSimpleFinAccessUrl(accessUrl);
+    setMeta('last_auto_sync', now);
     return finalize({ ok: true, synced }) as Promise<T>;
   }
 
   if (method === 'POST' && pathname === '/connectors/simplefin/sync') {
-    const items = db.prepare("SELECT encrypted_payload FROM vault_secrets WHERE provider = 'simplefin'").all() as Array<{
-      encrypted_payload: string;
-    }>;
-    let accounts = 0;
-    let transactions = 0;
-    for (const it of items) {
-      const dec = await decryptJsonWithActiveKey<{ accessUrl: string }>(it.encrypted_payload);
-      const r = await syncSimpleFinAccessUrl(dec.accessUrl);
-      accounts += r.accounts;
-      transactions += r.transactions;
-    }
-    return finalize({ ok: true, accounts, transactions }) as Promise<T>;
+    const synced = await runBrowserSimpleFinSync();
+    setMeta('last_auto_sync', new Date().toISOString());
+    return finalize({ ok: true, ...synced }) as Promise<T>;
   }
 
   if (method === 'POST' && pathname === '/connectors/statement/import') {
