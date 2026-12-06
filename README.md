@@ -53,8 +53,8 @@ Most popular budgeting apps store your bank credentials, balances, and every sin
 
 Liquid Money is designed for everyday people — **no API keys, no developer portals, and no monthly fees**:
 
-1. **📱 Automatic on Your Phone (\$0 Forever)** — Auto-log every **iPhone Apple Pay** tap (using Apple's built-in Shortcuts app), **Share → Liquid Money** on Android (or auto-capture bank push alerts), or paste any bank text/email alert.
-2. **📄 Upload From Any Bank (\$0 Forever)** — Download a CSV/OFX file from Chase, Citi, Bank of America, Capital One, Amex, Wells Fargo, Venmo, PayPal, or any bank and upload it in 1 tap (plus itemized Amazon, Target, Costco & Walmart receipts).
+1. **📱 Apple Wallet & Google Wallet Auto-Sync (\$0 Forever)** — Auto-log every new **Apple Pay** tap on iPhone (using Apple's built-in Shortcuts app), **Share → Liquid Money** on Android (or auto-capture Google Wallet / bank push alerts), or paste any bank text/email alert. *(Note: Connecting Apple Wallet or Google Wallet captures **new purchases going forward** — to bring in past history, do a quick one-time CSV/OFX import in step 2 below!)*
+2. **📄 Import Past Transactions From Any Bank (\$0 Forever)** — Sign into Chase, Citi, Bank of America, Capital One, Amex, Wells Fargo, Venmo, PayPal, or iPhone **Wallet → Apple Card → Statements → Export CSV**, download your past months/year as CSV or OFX, and upload it in 1 tap (plus itemized Amazon, Target, Costco & Walmart receipts).
 3. **💵 Add Any Account, Card, or Cash (\$0 Forever)** — Add checking, savings, credit cards, Cash on Hand, Server Cash Tips, Venmo, PayPal, Affirm, or mortgages in 10 seconds.
 
 > *Optional **Advanced Live Bank Sync** (SimpleFIN Bridge `\$1.50/mo` or bring-your-own Plaid developer keys) is also built in and tucked cleanly inside the collapsed **Advanced** section.*

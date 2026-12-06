@@ -499,10 +499,10 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
             <span className="pill pill-credit">$0 · Any Bank</span>
           </div>
           <div style={{ fontWeight: 700, fontSize: 14.5, marginBottom: 4 }}>
-            2. Upload Bank Statement
+            2. Import Past Transactions
           </div>
           <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0, lineHeight: 1.45 }}>
-            Import a CSV or OFX file from Chase, Citi, BofA, Amex, Venmo, PayPal, or any bank.
+            Bring in past months/years from Chase, Citi, BofA, Amex, Apple Card, Venmo, or any bank (CSV/OFX).
           </p>
         </button>
 
@@ -613,16 +613,38 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
             const iosTemplate = `${base}?quick_tx=1&amount=[Amount]&merchant=[Merchant]&card=[Card or Pass]`;
             return (
               <div style={{ fontSize: 13, lineHeight: 1.6 }}>
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 9,
+                    background: 'rgba(245, 158, 11, 0.12)',
+                    border: '1px solid rgba(245, 158, 11, 0.4)',
+                    marginBottom: 12,
+                    fontSize: 12.5,
+                  }}
+                >
+                  <strong>Important — New Purchases Only:</strong> Connecting <strong>Apple Wallet</strong>{' '}
+                  automatically logs <strong>new purchases going forward</strong> (Apple does not let
+                  web apps pull past Wallet history automatically).{' '}
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ marginLeft: 6, padding: '2px 8px', fontSize: 11.5 }}
+                    onClick={() => setActiveMode('upload')}
+                  >
+                    Import Past Transactions →
+                  </button>
+                </div>
                 <p style={{ color: 'var(--text-muted)', marginBottom: 10 }}>
                   Every time you tap Apple Pay with any Chase, Citi, Amex, BofA, or debit card, your
-                  iPhone can log the purchase into Liquid Money automatically:
+                  iPhone will log the new purchase into Liquid Money automatically:
                 </p>
                 <ol style={{ paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 12 }}>
                   <li>Open Apple&apos;s built-in <strong>Shortcuts</strong> app → tap <strong>Automation</strong> → <strong>+</strong>.</li>
                   <li>Tap <strong>Transaction</strong> (Apple Pay) → pick your cards → choose <strong>Run Immediately</strong>.</li>
                   <li>Add <strong>Open URLs</strong> and paste the link below (replace the bracketed words with Shortcuts&apos; <em>Amount</em>, <em>Merchant</em>, and <em>Card</em> buttons):</li>
                 </ol>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>
                   <code style={{ flex: '1 1 260px', padding: '8px 10px', borderRadius: 8, background: 'var(--bg-subtle)', fontSize: 11.5, wordBreak: 'break-all' }}>
                     {iosTemplate}
                   </code>
@@ -634,6 +656,20 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
                     Copy iPhone Link
                   </button>
                 </div>
+                <div style={{ padding: 12, borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
+                    <strong style={{ fontSize: 13 }}>Want Your Past Transactions Too? (4 Quick Steps)</strong>
+                    <button type="button" className="btn btn-emerald btn-sm" onClick={() => setActiveMode('upload')}>
+                      Go to Import Past Transactions →
+                    </button>
+                  </div>
+                  <ol style={{ paddingLeft: 18, fontSize: 12.5, color: 'var(--text-muted)', margin: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <li><strong>For Apple Card:</strong> Open iPhone <strong>Wallet</strong> → <strong>Apple Card</strong> → <strong>Card Balance</strong> → pick a past month → <strong>Export Transactions → CSV</strong>.</li>
+                    <li><strong>For Chase, Citi, BofA, Amex, etc.:</strong> Sign in on your bank&apos;s website → open your card/checking → tap <strong>Download / Export CSV (or OFX)</strong> and pick your date range.</li>
+                    <li>Open <strong>Tab 2 (Import Past Transactions)</strong> above and choose your account.</li>
+                    <li>Upload the downloaded file — Liquid Money automatically cleans merchant names, categorizes everything, and skips duplicates!</li>
+                  </ol>
+                </div>
               </div>
             );
           })()}
@@ -643,6 +679,28 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
             const androidTemplate = `${base}?quick_alert=[NotificationText]`;
             return (
               <div style={{ fontSize: 13, lineHeight: 1.6 }}>
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 9,
+                    background: 'rgba(245, 158, 11, 0.12)',
+                    border: '1px solid rgba(245, 158, 11, 0.4)',
+                    marginBottom: 12,
+                    fontSize: 12.5,
+                  }}
+                >
+                  <strong>Important — New Purchases Only:</strong> Connecting <strong>Google Wallet / Android alerts</strong>{' '}
+                  only logs <strong>new purchases going forward</strong> (Google does not provide an API
+                  to pull past Wallet transactions automatically).{' '}
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ marginLeft: 6, padding: '2px 8px', fontSize: 11.5 }}
+                    onClick={() => setActiveMode('upload')}
+                  >
+                    Import Past Transactions →
+                  </button>
+                </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 10, marginBottom: 12 }}>
                   <div style={{ padding: 12, borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
                     <div style={{ fontWeight: 700, color: '#34d399', marginBottom: 4 }}>
@@ -663,7 +721,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
                     </p>
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>
                   <code style={{ flex: '1 1 260px', padding: '8px 10px', borderRadius: 8, background: 'var(--bg-subtle)', fontSize: 11.5, wordBreak: 'break-all' }}>
                     {androidTemplate}
                   </code>
@@ -674,6 +732,20 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
                   >
                     Copy Android Link
                   </button>
+                </div>
+                <div style={{ padding: 12, borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
+                    <strong style={{ fontSize: 13 }}>Want Your Past Transactions Too? (4 Quick Steps)</strong>
+                    <button type="button" className="btn btn-emerald btn-sm" onClick={() => setActiveMode('upload')}>
+                      Go to Import Past Transactions →
+                    </button>
+                  </div>
+                  <ol style={{ paddingLeft: 18, fontSize: 12.5, color: 'var(--text-muted)', margin: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <li>Sign into your bank (Chase, Citi, BofA, Capital One, Amex, Wells Fargo, Venmo, or PayPal) using the quick links in <strong>Tab 2</strong>.</li>
+                    <li>Open your checking or credit card → tap <strong>Download / Export Activity</strong> and choose <strong>CSV</strong> (or <strong>OFX/QFX</strong>) for the past months or year you want.</li>
+                    <li>Come back to <strong>Tab 2 (Import Past Transactions)</strong> and select which account it belongs to.</li>
+                    <li>Choose the downloaded file and tap <strong>Import Transactions</strong> — Liquid Money cleans merchant names, categorizes everything, and skips duplicates automatically!</li>
+                  </ol>
                 </div>
               </div>
             );
@@ -686,13 +758,14 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
         <div className="card" style={{ marginBottom: 16, borderColor: 'rgba(16, 185, 129, 0.35)' }}>
           <div className="card-header">
             <div className="card-title">
-              <Upload size={16} color="#10b981" /> Upload From Any Bank (CSV / OFX / QFX)
+              <Upload size={16} color="#10b981" /> Import Past Transactions From Any Bank (CSV / OFX / QFX)
             </div>
           </div>
-          <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 12 }}>
-            <strong>Step 1:</strong> Tap your bank below, sign in, and tap <strong>Download CSV</strong> (or Activity Export).{' '}
-            <strong>Step 2:</strong> Choose the account and upload the file right here.
-          </p>
+          <ol style={{ paddingLeft: 18, fontSize: 13, color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 14, lineHeight: 1.5 }}>
+            <li><strong>Download your past activity:</strong> Tap your bank below, sign in, open your card or checking account, and choose <strong>Download / Export → CSV</strong> (or OFX/QFX) for the past months or year you want. <em>(On iPhone Apple Card: open Wallet → Apple Card → Card Balance → pick a month → Export Transactions → CSV.)</em></li>
+            <li><strong>Pick the matching account below</strong> (need to create it first? Tap <strong>Tab 3</strong> above — takes 10 seconds).</li>
+            <li><strong>Choose your downloaded file</strong> and tap <strong>Import Transactions</strong> — Liquid Money automatically cleans store names, categorizes spending, and skips duplicates!</li>
+          </ol>
 
           <div
             style={{
