@@ -1,11 +1,11 @@
 {
-  "appVersion": "1.2.2",
+  "appVersion": "1.3.0",
   "rulesVersion": "2026.1",
   "releasedAt": "2026-12-05",
   "highlights": [
-    "Tap-to-Auto-Connect Bank Grid (Chase, Citi, BofA, Capital One, Amex, Wells Fargo, Discover, Fidelity, PayPal, Venmo)",
-    "Persistent bank connections now automatically refresh balances & transactions whenever you reopen or resume the app",
-    "Instant initial sync on Plaid Link & SimpleFIN bank connection",
-    "Mobile pull-to-refresh protection, automatic session resume, and on-device Face ID / Touch ID Passkeys"
+    "100% Free ($0/mo) Phone Auto-Capture: iPhone Apple Pay Shortcuts, Android Notification / Google Wallet Auto-Log & native Android Share-to-Liquid-Money",
+    "Smart Bank-Alert & Copy-Paste Parser: paste any Chase, Citi, Amex, BofA, Venmo, or PayPal SMS/email/activity to auto-import & match cards",
+    "Primary Tap-to-Auto-Connect Bank Grid + Persistent Auto-Refresh on App Reopen",
+    "50-State + DC Tax & Cash Tips Estimator, Upcoming Bills Due Reminders, and Full Transaction Editor"
   ]
 }

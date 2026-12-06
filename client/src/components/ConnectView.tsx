@@ -112,10 +112,12 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
     { label: 'Misc Asset', name: '', inst: 'External Asset', type: 'other_asset', subtype: 'misc', color: '#f59e0b' },
   ];
 
-  // Statement import
+  // Statement import & Free Smart Paste / Phone Auto-Capture
   const [stmtAccountId, setStmtAccountId] = useState(accounts[0]?.id || '');
   const [stmtContent, setStmtContent] = useState('');
   const [invertSign, setInvertSign] = useState(true);
+  const [smartText, setSmartText] = useState('');
+  const [autoCaptureTab, setAutoCaptureTab] = useState<'paste' | 'iphone' | 'android'>('paste');
 
   const load = useCallback(async () => {
     const res = await api<ConnectorStatus>('/connectors/status');
@@ -295,6 +297,38 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
     const reader = new FileReader();
     reader.onload = () => setStmtContent(String(reader.result || ''));
     reader.readAsText(f);
+  };
+
+  const handleSmartPasteImport = () =>
+    runAction(async () => {
+      const res = await api<{
+        imported: number;
+        skippedDuplicates: number;
+        items: Array<{ storeName: string; amount: number; accountName: string }>;
+      }>('/connectors/smart-paste', {
+        method: 'POST',
+        body: JSON.stringify({
+          text: smartText,
+          fallbackAccountId: stmtAccountId || undefined,
+        }),
+      });
+      setSmartText('');
+      const preview = res.items
+        .slice(0, 3)
+        .map((i) => `${i.storeName} ($${i.amount.toFixed(2)} → ${i.accountName})`)
+        .join(', ');
+      setNotice(
+        `Auto-imported ${res.imported} transaction(s) (${res.skippedDuplicates} duplicates skipped)${preview ? `: ${preview}` : ''}.`
+      );
+    });
+
+  const copyTriggerUrl = async (url: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setNotice(`Copied ${label} URL to clipboard!`);
+    } catch {
+      setNotice(`Copy this URL: ${url}`);
+    }
   };
 
   const handleStatementImport = () =>
@@ -519,6 +553,164 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
             )}
           </div>
         )}
+      </div>
+
+      {/* 100% Free Forever ($0/mo) Phone Auto-Capture (iPhone + Android) & Smart Bank Alert Paste */}
+      <div className="card" style={{ marginBottom: 16, borderColor: 'rgba(56, 189, 248, 0.35)' }}>
+        <div className="card-header" style={{ flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <div className="card-title">
+              <Sparkles size={16} color="#38bdf8" /> 100% Free Forever ($0/mo) Auto-Capture — iPhone, Android &amp; Bank Alerts
+            </div>
+            <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 3 }}>
+              Never want to pay Plaid or SimpleFIN a monthly fee? Capture transactions automatically
+              from Apple Pay, Android Google Wallet / bank notifications, or pasted bank alerts for $0 forever.
+            </p>
+          </div>
+          <div className="segmented">
+            <button
+              type="button"
+              className={autoCaptureTab === 'paste' ? 'active' : ''}
+              onClick={() => setAutoCaptureTab('paste')}
+            >
+              Smart Paste ($0)
+            </button>
+            <button
+              type="button"
+              className={autoCaptureTab === 'iphone' ? 'active' : ''}
+              onClick={() => setAutoCaptureTab('iphone')}
+            >
+              iPhone Auto-Log
+            </button>
+            <button
+              type="button"
+              className={autoCaptureTab === 'android' ? 'active' : ''}
+              onClick={() => setAutoCaptureTab('android')}
+            >
+              Android Auto-Log
+            </button>
+          </div>
+        </div>
+
+        {autoCaptureTab === 'paste' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <p style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+              Paste <strong>any bank SMS/email alert</strong> (e.g.,{' '}
+              <code>You made a $42.18 transaction with TRADER JOE&apos;S on your Chase card ending in 4821</code>)
+              or <strong>copy-paste multiple lines</strong> straight from your Chase, Citi, Amex, Venmo,
+              or PayPal app. Liquid Money auto-matches the card, categorizes it, and skips duplicates!
+            </p>
+            <textarea
+              className="textarea"
+              rows={3}
+              placeholder={'Paste a bank alert SMS/email or multiple copied bank lines here...\nExample: You spent $18.45 at Starbucks on your Chase Sapphire ending in 4821'}
+              value={smartText}
+              onChange={(e) => setSmartText(e.target.value)}
+            />
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <select
+                className="select"
+                style={{ maxWidth: 260 }}
+                value={stmtAccountId}
+                onChange={(e) => setStmtAccountId(e.target.value)}
+              >
+                <option value="">Fallback account (auto-matched if card # found)</option>
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} {a.mask ? `••${a.mask}` : ''}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={busy || !smartText.trim()}
+                onClick={handleSmartPasteImport}
+              >
+                <Sparkles size={13} /> Auto-Parse &amp; Log ($0 Free)
+              </button>
+            </div>
+          </div>
+        )}
+
+        {autoCaptureTab === 'iphone' && (() => {
+          const base = `${window.location.origin}${window.location.pathname}`;
+          const iosTemplate = `${base}?quick_tx=1&amount=[Amount]&merchant=[Merchant]&card=[Card or Pass]`;
+          return (
+            <div style={{ fontSize: 13, lineHeight: 1.55 }}>
+              <p style={{ color: 'var(--text-muted)', marginBottom: 10 }}>
+                Every iPhone includes Apple&apos;s free <strong>Shortcuts</strong> app with a built-in{' '}
+                <strong>Apple Pay Transaction</strong> trigger — works automatically for EVERY Chase,
+                Citi, Amex, BofA, Capital One, or debit card in your Apple Wallet for <strong>$0/mo forever</strong>:
+              </p>
+              <ol style={{ paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 12 }}>
+                <li>Open the built-in <strong>Shortcuts</strong> app on your iPhone → tap <strong>Automation</strong> → <strong>+</strong>.</li>
+                <li>Choose <strong>Transaction</strong> (Apple Pay) → select your cards → tap <strong>Run Immediately</strong>.</li>
+                <li>Add action <strong>Open URLs</strong> and paste the URL below (replacing the bracketed words with Shortcuts&apos; tap-to-insert <em>Amount</em>, <em>Merchant</em>, and <em>Card or Pass</em> variables):</li>
+              </ol>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <code style={{ flex: '1 1 260px', padding: '8px 10px', borderRadius: 8, background: 'var(--bg-subtle)', fontSize: 11.5, wordBreak: 'break-all' }}>
+                  {iosTemplate}
+                </code>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => copyTriggerUrl(iosTemplate, 'iPhone Apple Pay Shortcut')}
+                >
+                  Copy iPhone URL
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
+        {autoCaptureTab === 'android' && (() => {
+          const base = `${window.location.origin}${window.location.pathname}`;
+          const androidTemplate = `${base}?quick_alert=[NotificationText]`;
+          return (
+            <div style={{ fontSize: 13, lineHeight: 1.55 }}>
+              <p style={{ color: 'var(--text-muted)', marginBottom: 10 }}>
+                Android gives you <strong>two $0/mo free ways</strong> to auto-capture every bank
+                purchase from Chase, Citi, BofA, Amex, Capital One, Google Wallet, Venmo, or PayPal:
+              </p>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 10, marginBottom: 12 }}>
+                <div style={{ padding: 12, borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
+                  <div style={{ fontWeight: 700, color: '#34d399', marginBottom: 5 }}>
+                    1. Built-In Share to Liquid Money (Zero Extra Apps)
+                  </div>
+                  <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    Once installed on Android, highlight any bank SMS or purchase email → tap{' '}
+                    <strong>Share → Liquid Money</strong>. It automatically extracts the merchant,
+                    amount, and card!
+                  </p>
+                </div>
+                <div style={{ padding: 12, borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
+                  <div style={{ fontWeight: 700, color: '#38bdf8', marginBottom: 5 }}>
+                    2. Fully Automatic (Samsung Routines / MacroDroid)
+                  </div>
+                  <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    Turn on free purchase push alerts in your bank app. In free{' '}
+                    <strong>MacroDroid</strong> (or Samsung <strong>Modes &amp; Routines</strong>),
+                    set trigger <em>Notification Received (Google Wallet / Chase / Citi / Amex)</em>{' '}
+                    → Action <em>Open Website</em> with the URL below:
+                  </p>
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <code style={{ flex: '1 1 260px', padding: '8px 10px', borderRadius: 8, background: 'var(--bg-subtle)', fontSize: 11.5, wordBreak: 'break-all' }}>
+                  {androidTemplate}
+                </code>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => copyTriggerUrl(androidTemplate, 'Android Notification Trigger')}
+                >
+                  Copy Android URL
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Optional Free Stateless Bank-Sync Relay (only shown in 100% Serverless Static PWA mode) */}

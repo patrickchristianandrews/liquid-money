@@ -55,7 +55,7 @@ import {
   reconcileAmazonTransactions,
   saveAmazonOrders,
 } from '../../../server/engines/amazon';
-import { importStatementTransactions } from '../../../server/connectors/statement';
+import { importSmartBankText, importStatementTransactions } from '../../../server/connectors/statement';
 
 function uuid(): string {
   return typeof crypto?.randomUUID === 'function'
@@ -1583,6 +1583,13 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
       content: String(body.content || ''),
       format: (body.format as 'auto' | 'csv' | 'ofx') || 'auto',
       invertSign: Boolean(body.invertSign),
+    });
+    return finalize({ ok: true, ...res }) as Promise<T>;
+  }
+  if (method === 'POST' && pathname === '/connectors/smart-paste') {
+    const res = importSmartBankText({
+      text: String(body.text || ''),
+      fallbackAccountId: body.fallbackAccountId ? String(body.fallbackAccountId) : undefined,
     });
     return finalize({ ok: true, ...res }) as Promise<T>;
   }

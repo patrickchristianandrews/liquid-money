@@ -8,6 +8,15 @@
   "background_color": "#0b0f17",
   "theme_color": "#0b0f17",
   "categories": ["finance", "productivity"],
+  "share_target": {
+    "action": "./",
+    "method": "GET",
+    "params": {
+      "title": "shared_title",
+      "text": "shared_text",
+      "url": "shared_url"
+    }
+  },
   "icons": [
     {
       "src": "./icon.svg",

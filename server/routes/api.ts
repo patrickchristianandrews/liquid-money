@@ -61,7 +61,7 @@ import {
   syncAllPlaidItems,
 } from '../connectors/plaid.js';
 import { claimSimpleFinToken, syncAllSimpleFin } from '../connectors/simplefin.js';
-import { importStatementTransactions } from '../connectors/statement.js';
+import { importSmartBankText, importStatementTransactions } from '../connectors/statement.js';
 
 export const apiRouter = Router();
 
@@ -2304,6 +2304,19 @@ apiRouter.post('/connectors/statement/import', (req, res) => {
       return;
     }
     res.json({ ok: true, ...importStatementTransactions({ accountId, content, format, invertSign }) });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+apiRouter.post('/connectors/smart-paste', (req, res) => {
+  try {
+    const { text, fallbackAccountId } = req.body as { text?: string; fallbackAccountId?: string };
+    if (!text || !text.trim()) {
+      res.status(400).json({ error: 'Paste a bank alert, receipt text, or copied transactions.' });
+      return;
+    }
+    res.json({ ok: true, ...importSmartBankText({ text, fallbackAccountId }) });
   } catch (err) {
     res.status(400).json({ error: (err as Error).message });
   }

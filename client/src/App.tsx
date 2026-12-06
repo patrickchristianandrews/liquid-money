@@ -101,7 +101,28 @@ export default function App() {
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [bankSyncState, setBankSyncState] = useState<'idle' | 'syncing' | 'synced'>('idle');
   const [lastSyncSummary, setLastSyncSummary] = useState<string | null>(null);
+  const [captureBanner, setCaptureBanner] = useState<string | null>(null);
   const lastAutoSyncAttemptRef = React.useRef<number>(0);
+
+  // Capture incoming iPhone Apple Pay Shortcut / Android Notification / Android Share Sheet URL params immediately
+  useEffect(() => {
+    const sp = new URLSearchParams(window.location.search);
+    const quickAlert = sp.get('quick_alert') || sp.get('shared_text') || sp.get('shared_title');
+    const isQuickTx = sp.get('quick_tx') === '1' || sp.has('amount');
+    if (quickAlert) {
+      sessionStorage.setItem('lm_pending_capture', JSON.stringify({ text: quickAlert }));
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (isQuickTx) {
+      const amount = sp.get('amount') || '';
+      const merchant = sp.get('merchant') || sp.get('name') || 'Apple Pay Purchase';
+      const card = sp.get('card') || '';
+      if (amount) {
+        const synthetic = `You spent $${amount} at ${merchant}${card ? ` on ${card}` : ''}`;
+        sessionStorage.setItem('lm_pending_capture', JSON.stringify({ text: synthetic }));
+      }
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }, []);
 
   useEffect(() => {
     const onInstall = (e: Event) => {
@@ -168,6 +189,35 @@ export default function App() {
     if (auth?.authenticated) {
       loadOverview();
       runAutoSyncOnResume(true);
+
+      // Process any queued iPhone Shortcut / Android Notification / Share Sheet auto-capture
+      const pendingRaw = sessionStorage.getItem('lm_pending_capture');
+      if (pendingRaw) {
+        sessionStorage.removeItem('lm_pending_capture');
+        try {
+          const parsed = JSON.parse(pendingRaw) as { text?: string };
+          if (parsed.text) {
+            api<{ imported: number; items?: Array<{ storeName: string; amount: number; accountName: string }> }>(
+              '/connectors/smart-paste',
+              { method: 'POST', body: JSON.stringify({ text: parsed.text }) }
+            )
+              .then((res) => {
+                if (res.imported > 0 && res.items?.[0]) {
+                  const first = res.items[0];
+                  setCaptureBanner(
+                    `Auto-logged $${first.amount.toFixed(2)} at ${first.storeName} (${first.accountName})!`
+                  );
+                } else {
+                  setCaptureBanner('Captured alert already logged (duplicate skipped).');
+                }
+                loadOverview();
+              })
+              .catch(() => {});
+          }
+        } catch {
+          // ignore malformed pending capture
+        }
+      }
     }
   }, [auth?.authenticated, loadOverview, runAutoSyncOnResume]);
 
@@ -433,6 +483,17 @@ export default function App() {
         </aside>
 
         <main className="main-area">
+          {captureBanner && (
+            <div
+              className="alert-banner alert-success"
+              style={{ marginBottom: 14, justifyContent: 'space-between' }}
+            >
+              <span>{captureBanner}</span>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCaptureBanner(null)}>
+                Dismiss
+              </button>
+            </div>
+          )}
           {!overview ? (
             <div style={{ color: 'var(--text-muted)', padding: 30 }}>Loading vault data...</div>
           ) : (
