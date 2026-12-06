@@ -7,14 +7,26 @@ export interface ParsedPdfTransaction {
   date: string; // YYYY-MM-DD
   description: string;
   amount: number; // Negative = purchase/debit, Positive = credit/payment/deposit (standard invertSign=true CSV)
+  page?: number;
+}
+
+export interface DetectedPdfAccount {
+  institution: string | null;
+  accountName: string | null;
+  accountType: 'credit' | 'depository' | 'loan';
+  mask: string | null;
+  balance: number | null;
+  creditLimit: number | null;
 }
 
 export interface PdfParseResult {
   transactions: ParsedPdfTransaction[];
   csv: string;
   pages: number;
+  pageCounts: Array<{ page: number; count: number }>;
   detectedYear: number;
   rawLineCount: number;
+  detectedAccount: DetectedPdfAccount;
 }
 
 const MONTH_MAP: Record<string, number> = {
@@ -45,7 +57,7 @@ const MONTH_MAP: Record<string, number> = {
 };
 
 const SKIP_LINE_RE =
-  /\b(previous\s+balance|new\s+balance|beginning\s+balance|ending\s+balance|statement\s+balance|opening\s+balance|closing\s+balance|total\s+purchases|total\s+payments|total\s+credits|total\s+deposits|total\s+withdrawals|total\s+fees|total\s+interest|total\s+charges|total\s+debits|minimum\s+payment|credit\s+limit|available\s+credit|cash\s+advance\s+limit|payment\s+due\s+date|opening\/closing\s+date|statement\s+closing|account\s+summary|account\s+number|page\s+\d+\s+of\s+\d+|annual\s+percentage\s+rate|totals\s+year[-\s]to[-\s]date|average\s+daily\s+balance|daily\s+ending\s+balance|continued\s+on\s+next\s+page)\b/i;
+  /\b(previous\s+balance|new\s+balance|beginning\s+balance|ending\s+balance|statement\s+balance|opening\s+balance|closing\s+balance|total\s+purchases|total\s+payments|total\s+credits|total\s+deposits|total\s+withdrawals|total\s+fees|total\s+interest|total\s+charges|total\s+debits|total\s+other\s+credits|total\s+for\s+this\s+period|minimum\s+payment|credit\s+limit|credit\s+access\s+line|available\s+credit|cash\s+advance\s+limit|payment\s+due\s+date|opening\/closing\s+date|statement\s+closing|account\s+summary|account\s+number|page\s+\d+\s+of\s+\d+|annual\s+percentage\s+rate|totals\s+year[-\s]to[-\s]date|average\s+daily\s+balance|daily\s+ending\s+balance|continued\s+on\s+next\s+page|interest\s+charge\s+calculation|days\s+in\s+billing\s+cycle)\b/i;
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
@@ -56,8 +68,7 @@ function detectStatementPeriod(lines: string[]): { year: number; endMonth: numbe
   let year = now.getFullYear();
   let endMonth = now.getMonth() + 1;
 
-  for (const line of lines.slice(0, 80)) {
-    // Pattern 1: "03/15/2026 - 04/14/2026" or "12/15/25 - 01/14/26"
+  for (const line of lines.slice(0, 120)) {
     const rangeMatch = line.match(
       /(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\s*(?:to|-|–|—|through)\s*(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})/i
     );
@@ -70,7 +81,17 @@ function detectStatementPeriod(lines: string[]): { year: number; endMonth: numbe
       }
     }
 
-    // Pattern 2: "Closing Date: 04/14/2026" or "Statement Date 04/14/26"
+    const monthRangeMatch = line.match(
+      /(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2},?\s*(?:20\d{2})?\s*(?:to|-|–|—|through)\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2},?\s*(20\d{2})/i
+    );
+    if (monthRangeMatch) {
+      const m2 = MONTH_MAP[monthRangeMatch[2].toLowerCase()];
+      const y2 = Number(monthRangeMatch[3]);
+      if (m2 && y2 >= 2000 && y2 <= 2099) {
+        return { year: y2, endMonth: m2 };
+      }
+    }
+
     const closeMatch = line.match(
       /(?:closing|statement|ending)\s+date[:\s]+(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})/i
     );
@@ -83,7 +104,6 @@ function detectStatementPeriod(lines: string[]): { year: number; endMonth: numbe
       }
     }
 
-    // Pattern 3: "March 15, 2026" or "April 2026"
     const monthYearMatch = line.match(
       /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(?:\d{1,2},?\s+)?(20\d{2})\b/i
     );
@@ -97,7 +117,6 @@ function detectStatementPeriod(lines: string[]): { year: number; endMonth: numbe
       }
     }
 
-    // Fallback: any 4-digit 20xx year near top
     const yOnly = line.match(/\b(20[1-3]\d)\b/);
     if (yOnly) {
       year = Number(yOnly[1]);
@@ -106,19 +125,110 @@ function detectStatementPeriod(lines: string[]): { year: number; endMonth: numbe
   return { year, endMonth };
 }
 
-function resolveDatePrefix(
+function detectAccountMetadata(allLines: string[]): DetectedPdfAccount {
+  const headerBlob = allLines.slice(0, 140).join('\n');
+
+  const instMatchers: Array<[RegExp, string]> = [
+    [/\bchase\b|jpmorgan/i, 'Chase'],
+    [/apple\s*card|goldman\s*sachs\s*bank\s*usa/i, 'Apple Card'],
+    [/bank\s+of\s+america/i, 'Bank of America'],
+    [/\bcitibank\b|\bciti\s*cards?\b|\bciti\b/i, 'Citi'],
+    [/capital\s*one/i, 'Capital One'],
+    [/american\s*express|\bamex\b/i, 'American Express'],
+    [/wells\s*fargo/i, 'Wells Fargo'],
+    [/\bdiscover\b/i, 'Discover'],
+    [/\bfidelity\b/i, 'Fidelity'],
+    [/\bpaypal\b/i, 'PayPal'],
+    [/\bvenmo\b/i, 'Venmo'],
+    [/cash\s*app|sutton\s*bank/i, 'Cash App'],
+    [/us\s*bank|u\.s\.\s*bank/i, 'U.S. Bank'],
+    [/navy\s*federal/i, 'Navy Federal'],
+    [/\busaa\b/i, 'USAA'],
+    [/\bpnc\b/i, 'PNC Bank'],
+    [/\btd\s*bank\b/i, 'TD Bank'],
+    [/\bsofi\b/i, 'SoFi'],
+    [/\bally\s*bank\b/i, 'Ally Bank'],
+    [/charles\s*schwab|\bschwab\b/i, 'Charles Schwab'],
+  ];
+
+  let institution: string | null = null;
+  for (const [re, label] of instMatchers) {
+    if (re.test(headerBlob)) {
+      institution = label;
+      break;
+    }
+  }
+
+  const isCheckingOrSavings =
+    /\b(checking\s+account|savings\s+account|beginning\s+balance|ending\s+balance|deposits\s+and\s+additions|electronic\s+withdrawals|everyday\s+checking)\b/i.test(
+      headerBlob
+    ) && !/\b(credit\s+limit|credit\s+access\s+line|minimum\s+payment|apr|purchase\s+apr)\b/i.test(headerBlob);
+
+  const accountType: 'credit' | 'depository' | 'loan' = isCheckingOrSavings ? 'depository' : 'credit';
+
+  // Extract last 4 digits of account/card
+  let mask: string | null = null;
+  const maskMatch = headerBlob.match(
+    /(?:account\s*(?:number|#|no\.?)|card\s*(?:ending\s+in|number|#)|ending\s+in|xxxx[\s-]*xxxx[\s-]*xxxx|x{4,}|\*{4,}|•{2,})[\s:\-*•x]*(\d{4})\b/i
+  );
+  if (maskMatch) mask = maskMatch[1];
+
+  // Extract New / Ending Balance
+  let balance: number | null = null;
+  const balMatch = headerBlob.match(
+    /(?:new\s+balance|ending\s+balance|statement\s+balance|total\s+balance)[:\s]*\$?([\d,]+\.\d{2})/i
+  );
+  if (balMatch) {
+    const n = Number(balMatch[1].replace(/,/g, ''));
+    if (Number.isFinite(n)) balance = n;
+  }
+
+  // Extract Credit Limit
+  let creditLimit: number | null = null;
+  const limMatch = headerBlob.match(
+    /(?:credit\s+(?:limit|access\s+line)|total\s+credit\s+line)[:\s]*\$?([\d,]+(?:\.\d{2})?)/i
+  );
+  if (limMatch) {
+    const n = Number(limMatch[1].replace(/,/g, ''));
+    if (Number.isFinite(n) && n > 0) creditLimit = n;
+  }
+
+  let accountName: string | null = null;
+  if (institution) {
+    const kind = accountType === 'depository' ? 'Checking' : institution === 'Apple Card' ? '' : 'Credit Card';
+    accountName = [institution, kind, mask ? `••${mask}` : ''].filter(Boolean).join(' ');
+  }
+
+  return {
+    institution,
+    accountName,
+    accountType,
+    mask,
+    balance,
+    creditLimit,
+  };
+}
+
+/**
+ * Matches a date near the beginning of a row (allowing optional leading prefixes like
+ * card last-4, "Sale", "Purchase", bullet, or sequence numbers that often appear on Page 2+).
+ */
+function resolveDateInLine(
   line: string,
   statementYear: number,
   statementEndMonth: number
 ): { date: string; rest: string } | null {
+  // Optional short prefix before date (e.g. "4821 ", "• ", "Sale ", "Purchase ", "* ")
+  const PREFIX = /^(?:(?:[•*\-]|sale|purchase|debit|credit|pos|ach|pending|\d{4})\s+)?/i;
+
   // 1. YYYY-MM-DD
-  let m = line.match(/^(\d{4})-(\d{2})-(\d{2})\s+(.+)$/);
+  let m = line.match(new RegExp(`${PREFIX.source}(\\d{4})-(\\d{2})-(\\d{2})\\s+(.+)$`, 'i'));
   if (m) {
     return { date: `${m[1]}-${m[2]}-${m[3]}`, rest: m[4].trim() };
   }
 
-  // 2. MM/DD/YYYY or MM/DD/YY (optionally followed by a second post date MM/DD/YYYY or MM/DD)
-  m = line.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\s+(.+)$/);
+  // 2. MM/DD/YYYY or MM/DD/YY (handles optional second posting date column)
+  m = line.match(new RegExp(`${PREFIX.source}(\\d{1,2})[/-](\\d{1,2})[/-](\\d{2,4})\\s+(.+)$`, 'i'));
   if (m) {
     const mo = Number(m[1]);
     const dy = Number(m[2]);
@@ -126,7 +236,6 @@ function resolveDatePrefix(
     const yr = yrRaw < 100 ? 2000 + yrRaw : yrRaw;
     if (mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31 && yr >= 2000 && yr <= 2099) {
       let rest = m[4].trim();
-      // Strip optional second posting date column (e.g. "04/13/2026 STARBUCKS...")
       rest = rest.replace(/^\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\s+/, '');
       return { date: `${yr}-${pad2(mo)}-${pad2(dy)}`, rest };
     }
@@ -134,7 +243,10 @@ function resolveDatePrefix(
 
   // 3. Mon DD, YYYY or Mon DD (e.g., "Mar 18", "Apr 02, 2026")
   m = line.match(
-    /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2})(?:,?\s+(20\d{2}))?\s+(.+)$/i
+    new RegExp(
+      `${PREFIX.source}(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\\.?\\s+(\\d{1,2})(?:,?\\s+(20\\d{2}))?\\s+(.+)$`,
+      'i'
+    )
   );
   if (m) {
     const mo = MONTH_MAP[m[1].toLowerCase()];
@@ -145,7 +257,6 @@ function resolveDatePrefix(
     }
     if (mo && dy >= 1 && dy <= 31) {
       let rest = m[4].trim();
-      // Strip optional second posting date (e.g., "Mar 19 AMAZON...")
       rest = rest.replace(
         /^(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}(?:,?\s+20\d{2})?\s+/i,
         ''
@@ -154,8 +265,8 @@ function resolveDatePrefix(
     }
   }
 
-  // 4. MM/DD (very common on Chase, Citi, Wells Fargo, Capital One, Discover PDFs!)
-  m = line.match(/^(\d{1,2})\/(\d{1,2})\s+(.+)$/);
+  // 4. MM/DD (Chase, Citi, Wells Fargo, Capital One, Discover)
+  m = line.match(new RegExp(`${PREFIX.source}(\\d{1,2})\\/(\\d{1,2})\\s+(.+)$`, 'i'));
   if (m) {
     const mo = Number(m[1]);
     const dy = Number(m[2]);
@@ -165,7 +276,6 @@ function resolveDatePrefix(
         yr = statementYear - 1;
       }
       let rest = m[3].trim();
-      // Strip optional second posting date column (e.g., "04/14 TRADER JOE'S")
       rest = rest.replace(/^\d{1,2}\/\d{1,2}\s+/, '');
       return { date: `${yr}-${pad2(mo)}-${pad2(dy)}`, rest };
     }
@@ -201,102 +311,174 @@ function escapeCsvCell(s: string): string {
   return clean;
 }
 
-/**
- * Pure, testable parser that converts visually reconstructed PDF statement lines
- * into normalized transactions and a standard Date,Description,Amount CSV
- * (where negative = purchase/debit and positive = credit/payment/deposit).
- */
-export function extractTransactionsFromPdfLines(lines: string[], pageCount = 1): PdfParseResult {
-  const { year, endMonth } = detectStatementPeriod(lines);
-  const transactions: ParsedPdfTransaction[] = [];
+const AMOUNT_RE =
+  /(?:\(?[-+−]?\$?\d{1,3}(?:,\d{3})*\.\d{2}[-−]?\)?(?:\s*CR)?|\(?[-+−]?\$?\d+\.\d{2}[-−]?\)?(?:\s*CR)?)/gi;
 
-  // Track section header context (credit cards & checking statements)
+/**
+ * Splits a single visually merged row if a 2-column bank statement PDF placed TWO
+ * separate transactions side-by-side on the same Y coordinate.
+ */
+function splitTwoColumnRow(line: string): string[] {
+  // Look for a dollar amount followed by another date further right on the same line
+  const splitRe =
+    /(\(?[-+−]?\$?\d{1,3}(?:,\d{3})*\.\d{2}[-−]?\)?(?:\s*CR)?)\s+(?=(?:\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2})\s+[A-Za-z])/gi;
+  const m = splitRe.exec(line);
+  if (!m) return [line];
+  const splitIdx = m.index + m[1].length;
+  const left = line.slice(0, splitIdx).trim();
+  const right = line.slice(splitIdx).trim();
+  if (left.length >= 8 && right.length >= 8) {
+    return [left, ...splitTwoColumnRow(right)];
+  }
+  return [line];
+}
+
+/**
+ * Pure, testable parser that converts per-page visually reconstructed PDF lines
+ * into normalized transactions and a standard Date,Description,Amount CSV
+ * (negative = purchase/debit, positive = credit/payment/deposit).
+ */
+export function extractTransactionsFromPdfPages(pagesLines: string[][]): PdfParseResult {
+  const flatLines = pagesLines.flat();
+  const { year, endMonth } = detectStatementPeriod(flatLines);
+  const detectedAccount = detectAccountMetadata(flatLines);
+  const isAppleCard = detectedAccount.institution === 'Apple Card';
+  const hasRunningBalanceCol =
+    detectedAccount.accountType === 'depository' ||
+    /\b(ending\s+daily\s+balance|running\s+balance|balance\s*$)/im.test(flatLines.slice(0, 120).join('\n'));
+
+  const transactions: ParsedPdfTransaction[] = [];
+  const pageCounts: Array<{ page: number; count: number }> = [];
+
+  // Section mode persists across pages (because Page 2+ continues Page 1's Purchases/Withdrawals!)
   let sectionMode: 'unknown' | 'debit' | 'credit' = 'unknown';
 
-  const AMOUNT_RE =
-    /(?:\(?[-+−]?\$?\d{1,3}(?:,\d{3})*\.\d{2}[-−]?\)?(?:\s*CR)?|\(?[-+−]?\$?\d+\.\d{2}[-−]?\)?(?:\s*CR)?)/gi;
+  for (let pIdx = 0; pIdx < pagesLines.length; pIdx++) {
+    const pageNum = pIdx + 1;
+    let pageTxCount = 0;
 
-  for (const rawLine of lines) {
-    const line = rawLine.replace(/\s+/g, ' ').trim();
-    if (!line || line.length < 6) continue;
-
-    // Detect section headers BEFORE skipping summary lines
-    if (
-      /^(payments\s*(and|&)\s*(other\s+)?credits?|deposits?\s*(and|&)\s*additions?|credits?\s*(and|&)\s*refunds?|direct\s+deposits?|payments\s+received)\b/i.test(
-        line
-      )
-    ) {
-      sectionMode = 'credit';
-      continue;
-    }
-    if (
-      /^(purchases?|new\s+charges?|other\s+charges?|withdrawals?\s*(and|&)\s*subtractions?|atm\s*(and|&)\s*debit\s+card|electronic\s+withdrawals?|checks?\s+paid|fees?\s+charged|debits?)\b/i.test(
-        line
-      )
-    ) {
-      sectionMode = 'debit';
-      continue;
+    // Expand any 2-column side-by-side rows first
+    const expanded: string[] = [];
+    for (const raw of pagesLines[pIdx]) {
+      const cleaned = raw.replace(/\s+/g, ' ').trim();
+      if (!cleaned) continue;
+      expanded.push(...splitTwoColumnRow(cleaned));
     }
 
-    if (SKIP_LINE_RE.test(line)) continue;
+    for (let i = 0; i < expanded.length; i++) {
+      const line = expanded[i];
+      if (!line || line.length < 5) continue;
 
-    const dateParts = resolveDatePrefix(line, year, endMonth);
-    if (!dateParts) continue;
-
-    // Find all currency amounts on the row
-    const matches = [...dateParts.rest.matchAll(AMOUNT_RE)];
-    if (matches.length === 0) continue;
-
-    // Checking PDFs often have TWO columns at the right edge: [Transaction Amount] [Running Balance].
-    // Credit card PDFs usually have ONE amount at the right edge.
-    const chosenMatch = matches.length >= 2 ? matches[matches.length - 2] : matches[matches.length - 1];
-    const parsedAmt = parseAmountToken(chosenMatch[0]);
-    if (!parsedAmt) continue;
-
-    // Merchant description is everything before the chosen amount token
-    const cutoffIdx = chosenMatch.index ?? dateParts.rest.length;
-    let desc = dateParts.rest.slice(0, cutoffIdx).trim();
-    // Clean stray trailing punctuation / reference numbers
-    desc = desc.replace(/[\s\-–—|:;]+$/, '').trim();
-    if (!desc || desc.length < 2) continue;
-    if (SKIP_LINE_RE.test(desc)) continue;
-
-    // Determine final signed amount (negative = debit/purchase, positive = credit/payment/deposit)
-    const looksLikeCreditDesc =
-      /\b(payment\s+thank\s+you|autopay\s+payment|online\s+payment|direct\s+dep|payroll|refund|return\s+credit|cashback|statement\s+credit|deposit|zelle\s+payment\s+from)\b/i.test(
-        desc
-      );
-
-    let signedAmount: number;
-    if (sectionMode === 'credit') {
-      // Credit card PDFs list payments as "-500.00" OR "500.00" under "Payments & Credits"
-      signedAmount = Math.abs(parsedAmt.value);
-    } else if (sectionMode === 'debit') {
-      // Under "Purchases" / "Withdrawals": a trailing CR or leading minus on a credit card statement is a refund!
-      if (parsedAmt.explicitSign === 'pos' || (parsedAmt.explicitSign === 'neg' && looksLikeCreditDesc)) {
-        signedAmount = Math.abs(parsedAmt.value);
-      } else if (parsedAmt.explicitSign === 'neg' && /credit\s+card|purchase/i.test(line)) {
-        signedAmount = Math.abs(parsedAmt.value);
-      } else {
-        signedAmount = -Math.abs(parsedAmt.value);
+      // Detect section headers BEFORE skip checks
+      if (
+        /^(payments\s*(and|&)\s*(other\s+)?credits?|deposits?\s*(and|&)\s*additions?|credits?\s*(and|&)\s*refunds?|direct\s+deposits?|payments\s+received|payments)\b/i.test(
+          line
+        ) &&
+        !resolveDateInLine(line, year, endMonth)
+      ) {
+        sectionMode = 'credit';
+        continue;
       }
-    } else {
-      // Unknown section: infer cleanly from explicit sign + description
-      if (parsedAmt.explicitSign === 'pos') {
-        signedAmount = Math.abs(parsedAmt.value);
-      } else if (parsedAmt.explicitSign === 'neg') {
-        // On credit card statements "-$25.00" is a credit/payment; on checking "-$25.00" is a debit.
-        signedAmount = looksLikeCreditDesc ? Math.abs(parsedAmt.value) : -Math.abs(parsedAmt.value);
-      } else {
-        signedAmount = looksLikeCreditDesc ? Math.abs(parsedAmt.value) : -Math.abs(parsedAmt.value);
+      if (
+        /^(purchases?|new\s+charges?|other\s+charges?|withdrawals?\s*(and|&)\s*subtractions?|atm\s*(and|&)\s*debit\s+card|electronic\s+withdrawals?|checks?\s+paid|fees?\s+charged|debits?|transactions|account\s+activity|card\s+purchases)\b/i.test(
+          line
+        ) &&
+        !resolveDateInLine(line, year, endMonth)
+      ) {
+        sectionMode = 'debit';
+        continue;
       }
+
+      if (SKIP_LINE_RE.test(line)) continue;
+
+      const dateParts = resolveDateInLine(line, year, endMonth);
+      if (!dateParts) continue;
+
+      // Collect currency amounts on this line; if none, look ahead up to 2 continuation lines
+      // (handles PDFs where merchant description wraps or amount sits slightly below the date!)
+      let workRest = dateParts.rest;
+      let matches = [...workRest.matchAll(AMOUNT_RE)];
+      let consumedExtra = 0;
+
+      if (matches.length === 0) {
+        for (let look = 1; look <= 2 && i + look < expanded.length; look++) {
+          const nextLine = expanded[i + look];
+          if (!nextLine || SKIP_LINE_RE.test(nextLine)) break;
+          if (resolveDateInLine(nextLine, year, endMonth)) break; // Next transaction started
+          workRest = `${workRest} ${nextLine}`.trim();
+          consumedExtra = look;
+          matches = [...workRest.matchAll(AMOUNT_RE)];
+          if (matches.length > 0) break;
+        }
+      }
+
+      if (matches.length === 0) continue;
+      if (consumedExtra > 0) i += consumedExtra;
+
+      // Choose the right dollar column:
+      // - On Apple Card PDFs: columns are [Daily Cash %] [Daily Cash $] [Amount $] -> ALWAYS pick the LAST amount!
+      // - On Checking PDFs with a Running Balance column (2 amounts at the right): pick the SECOND-TO-LAST amount!
+      // - Otherwise: pick the LAST amount!
+      let chosenMatch = matches[matches.length - 1];
+      if (!isAppleCard && hasRunningBalanceCol && matches.length >= 2) {
+        // Also double-check the penultimate match is near the end (not a store number like "$5.00 OFF")
+        chosenMatch = matches[matches.length - 2];
+      }
+
+      const parsedAmt = parseAmountToken(chosenMatch[0]);
+      if (!parsedAmt) continue;
+
+      const cutoffIdx = chosenMatch.index ?? workRest.length;
+      let desc = workRest.slice(0, cutoffIdx).trim();
+      // Strip Apple Card Daily Cash column text (e.g. "2% $0.45") from end of description
+      if (isAppleCard) {
+        desc = desc.replace(/\s+\d+(?:\.\d+)?%\s+\$?\d+(?:,\d{3})*\.\d{2}\s*$/, '').trim();
+      }
+      desc = desc.replace(/[\s\-–—|:;]+$/, '').trim();
+      if (!desc || desc.length < 2) continue;
+      if (SKIP_LINE_RE.test(desc)) continue;
+
+      const looksLikeCreditDesc =
+        /\b(payment\s+thank\s+you|autopay\s+payment|online\s+payment|ach\s+payment|direct\s+dep|payroll|refund|return\s+credit|cashback|statement\s+credit|deposit|zelle\s+payment\s+from|daily\s+cash\s+adjustment)\b/i.test(
+          desc
+        );
+
+      let signedAmount: number;
+      if (sectionMode === 'credit') {
+        signedAmount = Math.abs(parsedAmt.value);
+      } else if (sectionMode === 'debit') {
+        if (parsedAmt.explicitSign === 'pos' || (parsedAmt.explicitSign === 'neg' && looksLikeCreditDesc)) {
+          signedAmount = Math.abs(parsedAmt.value);
+        } else if (detectedAccount.accountType === 'credit' && parsedAmt.explicitSign === 'neg') {
+          // On credit card statements under Purchases/Activity, a negative amount is a refund/credit!
+          signedAmount = Math.abs(parsedAmt.value);
+        } else {
+          signedAmount = -Math.abs(parsedAmt.value);
+        }
+      } else {
+        if (parsedAmt.explicitSign === 'pos') {
+          signedAmount = Math.abs(parsedAmt.value);
+        } else if (parsedAmt.explicitSign === 'neg') {
+          if (detectedAccount.accountType === 'credit' || looksLikeCreditDesc) {
+            signedAmount = Math.abs(parsedAmt.value);
+          } else {
+            signedAmount = -Math.abs(parsedAmt.value);
+          }
+        } else {
+          signedAmount = looksLikeCreditDesc ? Math.abs(parsedAmt.value) : -Math.abs(parsedAmt.value);
+        }
+      }
+
+      transactions.push({
+        date: dateParts.date,
+        description: desc,
+        amount: Number(signedAmount.toFixed(2)),
+        page: pageNum,
+      });
+      pageTxCount++;
     }
 
-    transactions.push({
-      date: dateParts.date,
-      description: desc,
-      amount: Number(signedAmount.toFixed(2)),
-    });
+    pageCounts.push({ page: pageNum, count: pageTxCount });
   }
 
   const csvRows = ['Date,Description,Amount'];
@@ -307,64 +489,68 @@ export function extractTransactionsFromPdfLines(lines: string[], pageCount = 1):
   return {
     transactions,
     csv: csvRows.join('\n'),
-    pages: pageCount,
+    pages: pagesLines.length,
+    pageCounts,
     detectedYear: year,
-    rawLineCount: lines.length,
+    rawLineCount: flatLines.length,
+    detectedAccount,
   };
+}
+
+/** Backwards-compatible wrapper for flat line arrays */
+export function extractTransactionsFromPdfLines(lines: string[], pageCount = 1): PdfParseResult {
+  return extractTransactionsFromPdfPages(pageCount <= 1 ? [lines] : [lines]);
 }
 
 /**
  * Reads a local bank/card PDF statement File 100% on-device in the browser
- * (zero server upload) and extracts all transactions into CSV format.
+ * across ALL pages (zero server upload) and extracts all transactions + account metadata.
  */
 export async function parseBankStatementPdf(file: File): Promise<PdfParseResult> {
   const buf = await file.arrayBuffer();
   const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buf) });
   const pdf = await loadingTask.promise;
 
-  const allLines: string[] = [];
+  const pagesLines: string[][] = [];
 
   for (let p = 1; p <= pdf.numPages; p++) {
     const page = await pdf.getPage(p);
+    const viewport = page.getViewport({ scale: 1.0 });
     const content = await page.getTextContent();
 
-    // Group text spans into visual horizontal rows using their Y-coordinate
-    const rowBuckets = new Map<number, Array<{ x: number; text: string }>>();
+    // Cluster text items into visual horizontal rows using viewport-normalized coordinates
+    // (handles rotated pages and slight baseline shifts on Page 2+!)
+    const rows: Array<{ y: number; items: Array<{ x: number; text: string }> }> = [];
 
     for (const item of content.items) {
       if (!('str' in item) || !item.str.trim()) continue;
-      const transform = item.transform as number[];
-      const x = transform[4] ?? 0;
-      const y = transform[5] ?? 0;
-      // Snap Y to nearest 3pt band so slightly offset fonts on the same line stay together
-      const yKey = Math.round(y / 3) * 3;
+      const tx = pdfjsLib.Util.transform(viewport.transform, item.transform as number[]);
+      const x = tx[4] ?? 0;
+      const y = tx[5] ?? 0; // In viewport space, top of page is 0, bottom is viewport.height
 
-      // Also merge into an existing bucket within ±3pt if present
-      let matchedKey = yKey;
-      if (!rowBuckets.has(yKey)) {
-        for (const existingY of rowBuckets.keys()) {
-          if (Math.abs(existingY - y) <= 3.5) {
-            matchedKey = existingY;
-            break;
-          }
-        }
+      // Merge into an existing row within ±4.8pt vertically
+      let target = rows.find((r) => Math.abs(r.y - y) <= 4.8);
+      if (!target) {
+        target = { y, items: [] };
+        rows.push(target);
       }
-      const list = rowBuckets.get(matchedKey) || [];
-      list.push({ x, text: item.str });
-      rowBuckets.set(matchedKey, list);
+      target.items.push({ x, text: item.str });
     }
 
-    // Sort rows top-to-bottom (higher PDF Y = higher on page)
-    const sortedYs = [...rowBuckets.keys()].sort((a, b) => b - a);
-    for (const yKey of sortedYs) {
-      const cells = rowBuckets.get(yKey)!.sort((a, b) => a.x - b.x);
-      const lineText = cells
+    // Sort top-to-bottom (ascending viewport Y), then left-to-right (ascending X)
+    rows.sort((a, b) => a.y - b.y);
+    const linesForPage: string[] = [];
+    for (const row of rows) {
+      row.items.sort((a, b) => a.x - b.x);
+      const lineText = row.items
         .map((c) => c.text.trim())
         .filter(Boolean)
         .join(' ');
-      if (lineText) allLines.push(lineText);
+      if (lineText) linesForPage.push(lineText);
     }
+
+    pagesLines.push(linesForPage);
   }
 
-  return extractTransactionsFromPdfLines(allLines, pdf.numPages);
+  return extractTransactionsFromPdfPages(pagesLines);
 }

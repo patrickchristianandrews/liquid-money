@@ -45,7 +45,7 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
   const [passphrase, setPassphrase] = useState('');
   const [confirm, setConfirm] = useState('');
   const [inviteCode, setInviteCode] = useState('');
-  const [loadDemo, setLoadDemo] = useState(true);
+  const [loadDemo, setLoadDemo] = useState(false);
   const [showHowItWorks, setShowHowItWorks] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -186,12 +186,12 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
         )}
 
         <h2 style={{ fontSize: 18, fontWeight: 600, marginBottom: 6 }}>
-          {isCreate ? 'Create Your Private Vault' : 'Unlock Your Private Vault'}
+          {isCreate ? 'Create Your Private Vault' : 'Welcome Back'}
         </h2>
         <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 18 }}>
           {isCreate
-            ? 'Works seamlessly as a solo personal app (1 vault) OR shared with family & friends — each username gets its own isolated database and AES-256-GCM encryption key.'
-            : 'Use solo for yourself or switch between private user vaults — every vault is isolated with its own passphrase.'}
+            ? 'Your finances stay 100% private and encrypted on this device. Pick a name and passphrase to begin.'
+            : 'Enter your passphrase (or use Face ID / Touch ID) to open your private finances.'}
         </p>
 
         {error && <div className="alert-banner alert-error">{error}</div>}
@@ -312,35 +312,28 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
                 />
               </div>
 
-              <label
-                style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: 10,
-                  padding: '10px 12px',
-                  borderRadius: 10,
-                  background: 'rgba(99, 102, 241, 0.08)',
-                  border: '1px solid rgba(99, 102, 241, 0.22)',
-                  cursor: 'pointer',
-                  fontSize: 12.5,
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={loadDemo}
-                  onChange={(e) => setLoadDemo(e.target.checked)}
-                  style={{ marginTop: 3 }}
-                />
-                <span>
-                  <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                    <Sparkles size={14} color="#818cf8" /> Pre-load sample financial profile
-                  </strong>
-                  <span style={{ display: 'block', fontSize: 11.5, color: 'var(--text-muted)' }}>
-                    4 credit cards, rewards rates, Amazon + Target receipts, budgets, sinking
-                    funds, 0% promo plans & tax tags.
-                  </span>
-                </span>
-              </label>
+              <div className="field">
+                <label>How Would You Like to Start?</label>
+                <div className="segmented" style={{ width: '100%' }}>
+                  <button
+                    type="button"
+                    style={{ flex: 1 }}
+                    className={!loadDemo ? 'active' : ''}
+                    onClick={() => setLoadDemo(false)}
+                  >
+                    Start Fresh (My Finances)
+                  </button>
+                  <button
+                    type="button"
+                    style={{ flex: 1 }}
+                    className={loadDemo ? 'active' : ''}
+                    onClick={() => setLoadDemo(true)}
+                  >
+                    <Sparkles size={13} style={{ marginRight: 4, verticalAlign: '-2px' }} />
+                    Explore Sample Data
+                  </button>
+                </div>
+              </div>
             </>
           )}
 
@@ -352,10 +345,12 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
           >
             {isCreate ? <UserPlus size={16} /> : <Lock size={16} />}
             {loading
-              ? 'Deriving scrypt key...'
+              ? isCreate
+                ? 'Setting up your vault...'
+                : 'Unlocking...'
               : isCreate
-                ? 'Create Isolated Encrypted Vault'
-                : 'Unlock with Passphrase'}
+                ? 'Create My Vault'
+                : 'Unlock Vault'}
           </button>
         </form>
 
