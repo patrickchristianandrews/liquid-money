@@ -19,12 +19,12 @@ app.use(
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", 'https://cdn.plaid.com', 'https://cdn.teller.io'],
+        scriptSrc: ["'self'", 'https://cdn.plaid.com', 'https://*.plaid.com', 'https://cdn.teller.io'],
         frameSrc: ["'self'", 'https://cdn.plaid.com', 'https://*.plaid.com', 'https://teller.io', 'https://*.teller.io'],
         connectSrc: ["'self'", 'https://*.plaid.com', 'https://*.teller.io'],
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         fontSrc: ["'self'", 'https://fonts.gstatic.com'],
-        imgSrc: ["'self'", 'data:'],
+        imgSrc: ["'self'", 'data:', 'https://*.plaid.com'],
         manifestSrc: ["'self'"],
         workerSrc: ["'self'"],
       },

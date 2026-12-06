@@ -61,7 +61,13 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
 
   // Simple 3-way tab for everyday users: phone auto-log / paste alert, bank file import, or add account/cash
   const [activeMode, setActiveMode] = useState<'phone' | 'upload' | 'manual'>('phone');
-  const [phoneTab, setPhoneTab] = useState<'paste' | 'iphone' | 'android'>('paste');
+  const [phoneTab, setPhoneTab] = useState<'paste' | 'iphone' | 'android'>(() =>
+    /android/i.test(navigator.userAgent)
+      ? 'android'
+      : /iphone|ipad|ipod/i.test(navigator.userAgent)
+        ? 'iphone'
+        : 'iphone'
+  );
 
   // Smart paste & CSV/OFX import
   const [stmtAccountId, setStmtAccountId] = useState(accounts[0]?.id || '');
@@ -302,17 +308,41 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
 
   const savePlaid = () =>
     runAction(async () => {
+      if (!plaidClientId.trim() || !plaidSecret.trim()) {
+        throw new Error('Paste both your Plaid client_id and secret in the two boxes above first.');
+      }
       await api('/connectors/plaid/config', {
         method: 'POST',
-        body: JSON.stringify({ env: plaidEnv, clientId: plaidClientId, secret: plaidSecret }),
+        body: JSON.stringify({
+          env: plaidEnv,
+          clientId: plaidClientId.trim(),
+          secret: plaidSecret.trim(),
+        }),
       });
       setPlaidClientId('');
       setPlaidSecret('');
-      setNotice(`Saved Plaid (${plaidEnv}) keys. Click "Open Bank Login" below to connect a bank.`);
+      setNotice(
+        `Saved Plaid (${plaidEnv}) keys! Now tap "3. Open Bank Login (Plaid Link)" right below.`
+      );
     });
 
   const launchPlaidLink = () =>
     runAction(async () => {
+      // Auto-save keys if the user typed them into the boxes and clicked Open Bank Login directly!
+      if (plaidClientId.trim() && plaidSecret.trim()) {
+        await api('/connectors/plaid/config', {
+          method: 'POST',
+          body: JSON.stringify({
+            env: plaidEnv,
+            clientId: plaidClientId.trim(),
+            secret: plaidSecret.trim(),
+          }),
+        });
+        setPlaidClientId('');
+        setPlaidSecret('');
+      } else if (!status?.plaid.configured) {
+        throw new Error('Paste both your Plaid client_id and secret above first, then tap Open Bank Login.');
+      }
       const { link_token } = await api<{ link_token: string }>('/connectors/plaid/link-token', {
         method: 'POST',
       });
@@ -445,10 +475,10 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
             <span className="pill pill-credit">$0 Free</span>
           </div>
           <div style={{ fontWeight: 700, fontSize: 14.5, marginBottom: 4 }}>
-            1. Phone Auto-Log &amp; Alerts
+            1. Apple Wallet &amp; Google Wallet
           </div>
           <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0, lineHeight: 1.45 }}>
-            Auto-log iPhone Apple Pay taps, Android bank alerts, or paste any text/email receipt.
+            Auto-sync every Apple Pay or Google Wallet tap for $0, or paste any bank text/email alert.
           </p>
         </button>
 
@@ -507,33 +537,33 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
           <div className="card-header" style={{ flexWrap: 'wrap', gap: 10 }}>
             <div>
               <div className="card-title">
-                <Smartphone size={16} color="#38bdf8" /> Automatic Phone Logging &amp; Bank Alerts ($0 Forever)
+                <Smartphone size={16} color="#38bdf8" /> Apple Wallet, Google Wallet &amp; Bank Alert Auto-Sync ($0 Forever)
               </div>
               <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 3 }}>
-                No bank passwords, no monthly fees, and no setup codes.
+                Automatically logs every tap from Apple Wallet (iPhone) or Google Wallet (Android) — zero bank passwords or fees.
               </p>
             </div>
             <div className="segmented">
               <button
                 type="button"
-                className={phoneTab === 'paste' ? 'active' : ''}
-                onClick={() => setPhoneTab('paste')}
-              >
-                Paste Alert
-              </button>
-              <button
-                type="button"
                 className={phoneTab === 'iphone' ? 'active' : ''}
                 onClick={() => setPhoneTab('iphone')}
               >
-                iPhone (Apple Pay)
+                Apple Wallet (iPhone)
               </button>
               <button
                 type="button"
                 className={phoneTab === 'android' ? 'active' : ''}
                 onClick={() => setPhoneTab('android')}
               >
-                Android Auto-Log
+                Google Wallet (Android)
+              </button>
+              <button
+                type="button"
+                className={phoneTab === 'paste' ? 'active' : ''}
+                onClick={() => setPhoneTab('paste')}
+              >
+                Paste Bank Alert
               </button>
             </div>
           </div>
@@ -933,6 +963,8 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
 
         {showAdvanced && (
           <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {notice && <div className="alert-banner alert-success" style={{ marginBottom: 0 }}>{notice}</div>}
+            {error && <div className="alert-banner alert-error" style={{ marginBottom: 0 }}>{error}</div>}
             <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0, lineHeight: 1.5 }}>
               Want automatic bank feeds that stay connected and refresh every time you reopen the
               app? Follow the simple numbered steps below.
@@ -1061,8 +1093,13 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
             {/* Option B: Plaid Link ($0 Free Trial up to 10 Live Banks) */}
             <div style={{ padding: 14, borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
-                <strong style={{ fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <strong style={{ fontSize: 14, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <Link2 size={15} color="#818cf8" /> Option B: Plaid Link ($0 Free Trial · Up to 10 Live Banks)
+                  {status?.plaid.configured && (
+                    <span className="pill pill-credit">
+                      <CheckCircle2 size={11} /> Keys Saved ({status.plaid.env} · {status.plaid.clientIdPreview})
+                    </span>
+                  )}
                 </strong>
                 {status && status.plaid.connections.length > 0 && (
                   <button type="button" className="btn btn-sm" disabled={busy} onClick={handlePlaidSync}>
@@ -1122,20 +1159,30 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
                 <button
                   type="button"
                   className="btn btn-sm btn-primary"
-                  disabled={busy || !plaidClientId.trim() || !plaidSecret.trim()}
+                  disabled={busy}
                   onClick={savePlaid}
                 >
-                  2. Save Keys
+                  {busy ? 'Saving...' : '2. Save Keys'}
                 </button>
                 <button
                   type="button"
                   className="btn btn-sm btn-emerald"
-                  disabled={busy || !status?.plaid.configured}
+                  disabled={busy}
                   onClick={launchPlaidLink}
                 >
-                  3. Open Bank Login (Plaid Link)
+                  {busy ? 'Opening Bank Login...' : '3. Open Bank Login (Plaid Link)'}
                 </button>
               </div>
+              {error && (
+                <div className="alert-banner alert-error" style={{ marginTop: 10, marginBottom: 0 }}>
+                  {error}
+                </div>
+              )}
+              {notice && (
+                <div className="alert-banner alert-success" style={{ marginTop: 10, marginBottom: 0 }}>
+                  {notice}
+                </div>
+              )}
               {status && status.plaid.connections.length > 0 && (
                 <div style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                   {status.plaid.connections.map((c) => (
