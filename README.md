@@ -55,13 +55,13 @@ Liquid Money gives you **every practical option** — including **5 completely f
 
 | Method | Cost | How Automatic? | Best For |
 | --- | --- | --- | --- |
-| **1. Teller Connect (Live Bank Login)** | **\$0/mo Free** *(up to 100 live U.S. banks)* | **Stays Connected · Auto-Refreshes on Reopen** | Logging into Chase, Citi, BofA, Capital One, Amex, Wells Fargo & more directly for \$0/mo. Uses your free Teller App ID (+ optional free Cloudflare Worker relay on phones; see [`cloudflare-worker/README.md`](cloudflare-worker/README.md)). |
+| **1. Plaid Link (Official Bank-App OAuth)** | **\$0/mo Free Trial** *(up to 10 live U.S./CA banks)* | **Stays Connected · Auto-Refreshes on Reopen** | Signing into Chase, Citi, BofA, Capital One, Amex, Wells Fargo & brokerages through your bank's official OAuth app login screen (includes real credit limits & APRs). Free Trial at [dashboard.plaid.com/signup](https://dashboard.plaid.com/signup) (+ optional free Cloudflare Worker relay on phones; see [`cloudflare-worker/README.md`](cloudflare-worker/README.md)). |
 | **2. iPhone Apple Pay Auto-Log** | **\$0/mo Forever** | **Automatic on Every Tap** | Zero-server automatic logging via iPhone's built-in **Shortcuts → Apple Pay Transaction** automation across every card in Apple Wallet. |
 | **3. Android Share & Alert Auto-Log** | **\$0/mo Forever** | **Automatic on Bank Alerts / 1-Tap Share** | Built-in **Share → Liquid Money** for any bank SMS/email, OR fully automatic capture of Google Wallet / Chase / Citi / Amex push notifications via **Samsung Routines** or free **MacroDroid**. |
 | **4. Smart Paste Bank Alerts** | **\$0/mo Forever** | **1-Tap Copy-Paste** | Pasting any bank SMS/email alert or copied activity lines — auto-matches the card, merchant, amount, category & skips duplicates. |
 | **5. Universal CSV / OFX / QFX + Receipts** | **\$0/mo Forever** | **Works Offline With 100% of Banks** | Any U.S. bank, credit union, Apple Card, PayPal, Venmo, Cash App, Affirm, plus itemized **Amazon, Target, Costco, Walmart & Home Depot** receipts. |
-| **6. SimpleFIN Bridge** | **\$1.50/mo** *(optional)* | **Stays Connected · Auto-Refreshes on Reopen** | Easiest 1-token setup covering **16,000+ U.S. & Canadian banks and brokerages** via MX. |
-| **7. Plaid Link & Manual / Cash Tips** | **Plaid / \$0 Cash** | **Official OAuth + Instant Cash Logging** | Real credit limits & APRs via Plaid, or tracking **Cash on Hand**, **Server Cash Tips**, mortgages, crypto, gift cards & misc assets. |
+| **6. SimpleFIN Bridge** | **\$1.50/mo** *(optional)* | **Stays Connected · Auto-Refreshes on Reopen** | Easiest 1-token setup covering **16,000+ U.S. & Canadian banks and brokerages** via MX (zero developer keys needed). |
+| **7. Manual Accounts & Cash Tips** | **\$0/mo Forever** | **Instant Cash & Asset Tracking** | Tracking **Cash on Hand**, **Server Cash Tips**, PayPal/Venmo, BNPL, mortgages, crypto, gift cards & misc assets. |
 
 ---
 

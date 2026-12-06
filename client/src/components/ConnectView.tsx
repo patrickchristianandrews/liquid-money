@@ -72,14 +72,8 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
   const [busy, setBusy] = useState(false);
   const [showClearModal, setShowClearModal] = useState(false);
 
-  // Teller ($0 Free — 100 Live U.S. Bank Connections) form
-  const [tellerAppId, setTellerAppId] = useState('');
-  const [tellerEnv, setTellerEnv] = useState<'development' | 'sandbox' | 'production'>('development');
-  const [tellerCertPem, setTellerCertPem] = useState('');
-  const [tellerKeyPem, setTellerKeyPem] = useState('');
-
-  // Plaid form
-  const [plaidEnv, setPlaidEnv] = useState<'sandbox' | 'production'>('sandbox');
+  // Plaid form (defaults to 'production' for Plaid's $0/mo Free Trial up to 10 live banks)
+  const [plaidEnv, setPlaidEnv] = useState<'sandbox' | 'production'>('production');
   const [plaidClientId, setPlaidClientId] = useState('');
   const [plaidSecret, setPlaidSecret] = useState('');
 
@@ -148,81 +142,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
     const res = await api<ConnectorStatus>('/connectors/status');
     setStatus(res);
     if (res.relayUrl !== undefined) setRelayUrl(res.relayUrl);
-    if (res.teller?.applicationId) setTellerAppId(res.teller.applicationId);
-    if (res.teller?.env) setTellerEnv(res.teller.env);
   }, []);
-
-  const saveTeller = () =>
-    runAction(async () => {
-      await api('/connectors/teller/config', {
-        method: 'POST',
-        body: JSON.stringify({
-          applicationId: tellerAppId.trim(),
-          environment: tellerEnv,
-          certPem: tellerCertPem.trim() || undefined,
-          keyPem: tellerKeyPem.trim() || undefined,
-        }),
-      });
-      setTellerCertPem('');
-      setTellerKeyPem('');
-      setNotice(
-        `Saved Teller (${tellerEnv}) configuration! Click "Connect Bank via Teller" to sign in for $0/mo.`
-      );
-    });
-
-  const launchTellerConnect = () =>
-    runAction(async () => {
-      const appId = status?.teller?.applicationId || tellerAppId.trim();
-      if (!appId) {
-        throw new Error('Enter and save your free Teller Application ID (from teller.io) below first.');
-      }
-      if (!window.TellerConnect) {
-        await new Promise<void>((resolve, reject) => {
-          const s = document.createElement('script');
-          s.src = 'https://cdn.teller.io/connect/connect.js';
-          s.onload = () => resolve();
-          s.onerror = () => reject(new Error('Failed to load Teller Connect SDK (check internet access).'));
-          document.head.appendChild(s);
-        });
-      }
-      const envToUse = status?.teller?.env || tellerEnv;
-      const tc = window.TellerConnect!.setup({
-        applicationId: appId,
-        environment: envToUse,
-        products: ['balance', 'transactions'],
-        onSuccess: async (auth) => {
-          await runAction(async () => {
-            const instName = auth.enrollment?.institution?.name || 'Teller Bank';
-            const res = await api<{ synced: { accounts: number; transactions: number } }>(
-              '/connectors/teller/enroll',
-              {
-                method: 'POST',
-                body: JSON.stringify({
-                  accessToken: auth.accessToken,
-                  enrollmentId: auth.enrollment?.id,
-                  institutionName: instName,
-                }),
-              }
-            );
-            setNotice(
-              `Connected ${instName} via Teller ($0 free)! Synced ${res.synced.accounts} account(s) & ${res.synced.transactions} transaction(s) — stays connected and auto-refreshes on reopen.`
-            );
-          });
-        },
-        onExit: () => {
-          // user closed Teller modal
-        },
-      });
-      tc.open();
-    });
-
-  const handleTellerSync = () =>
-    runAction(async () => {
-      const res = await api<{ accounts: number; transactions: number }>('/connectors/teller/sync', {
-        method: 'POST',
-      });
-      setNotice(`Teller sync complete: ${res.accounts} account(s), ${res.transactions} new transaction(s).`);
-    });
 
   const saveRelayUrl = () =>
     runAction(async () => {
@@ -520,8 +440,9 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
         <div>
           <h2 style={{ fontSize: 20, fontWeight: 700 }}>Connect Accounts &amp; Auto-Sync</h2>
           <p className="page-subtitle">
-            Every way to connect your banks, cards, cash &amp; shopping — choose $0 free live bank
-            login (Teller), automatic phone tap/alert capture, smart paste, CSV/OFX, SimpleFIN, or Plaid.
+            Every working way to connect your banks, cards, cash &amp; shopping — choose Plaid&apos;s
+            $0 free live bank-app login (up to 10 banks), automatic phone tap/alert capture, smart
+            paste, CSV/OFX, or SimpleFIN.
           </p>
         </div>
         <div className="toolbar">
@@ -565,13 +486,13 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
         >
           {[
             {
-              title: '1. Teller Connect (Live Bank Login)',
-              cost: '$0/mo Free',
+              title: '1. Plaid Link (Official Bank-App Login)',
+              cost: '$0/mo Free Trial',
               costClass: 'pill-credit',
-              badge: 'Stays Connected · Auto-Refreshes',
-              desc: 'Sign into Chase, Citi, BofA, Capital One, Amex & Wells Fargo once (up to 100 live U.S. banks free). Auto-refreshes on reopen.',
-              cta: 'Set Up Teller ($0) →',
-              onClick: () => jumpToSection('sec-teller'),
+              badge: 'Stays Connected · Up to 10 Live Banks',
+              desc: 'Uses the real official Chase, BofA, Citi, Wells Fargo, Capital One & Amex OAuth login screen. Free Plaid Trial covers up to 10 live personal banks & auto-refreshes on reopen.',
+              cta: 'Set Up Plaid ($0 Free) →',
+              onClick: () => jumpToSection('sec-plaid'),
             },
             {
               title: '2. iPhone Apple Pay Auto-Log',
@@ -614,17 +535,17 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
               cost: '$1.50/mo Optional',
               costClass: 'pill-fuzzy',
               badge: '1-Token Setup · Auto-Refreshes',
-              desc: 'Simplest setup for 16,000+ U.S./Canadian banks & brokerages via MX — paste one token and it stays synced forever.',
+              desc: 'Easiest 1-token setup for 16,000+ U.S./Canadian banks & brokerages via MX — paste one token and it stays synced forever.',
               cta: 'Connect SimpleFIN →',
               onClick: () => jumpToSection('sec-simplefin'),
             },
             {
-              title: '7. Plaid Link & Manual / Cash Tips',
-              cost: 'Plaid / $0 Cash',
-              costClass: 'pill-fuzzy',
-              badge: 'Official OAuth + Cash/Assets',
-              desc: 'Use official Plaid Link (with real APRs & credit limits) or add Cash on Hand, Cash Tips, mortgages, crypto & BNPL directly.',
-              cta: 'Plaid or Add Account →',
+              title: '7. Manual Accounts & Cash Tips',
+              cost: '$0/mo Forever',
+              costClass: 'pill-credit',
+              badge: 'Cash, Tips, Mortgages & Assets',
+              desc: 'Track Cash on Hand, server Cash Tips, PayPal/Venmo, Affirm/Klarna, mortgages, crypto, gift cards & misc assets directly.',
+              cta: 'Add Any Account →',
               onClick: () => jumpToSection('sec-manual'),
             },
           ].map((opt) => (
@@ -750,49 +671,36 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
               </button>
             </div>
             <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 12, lineHeight: 1.5 }}>
-              Sign in once through an authorized open-banking link so your encrypted read-only
-              connection stays active and refreshes automatically every time you reopen Liquid Money:
+              Sign in once using {selectedBank.name}&apos;s official OAuth bank-app login screen via
+              an approved open-banking bridge (U.S. banks require Plaid or MX/SimpleFIN to authorize
+              OAuth app logins). Once connected, it stays saved and refreshes automatically on reopen:
             </p>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              {status?.teller?.configured ? (
+              {status?.plaid.configured ? (
                 <button
                   type="button"
                   className="btn btn-emerald btn-sm"
-                  disabled={busy}
-                  onClick={launchTellerConnect}
-                >
-                  <Link2 size={13} /> Sign in to {selectedBank.name} Free via Teller ($0/mo)
-                </button>
-              ) : (
-                <a
-                  href="https://teller.io/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn btn-emerald btn-sm"
-                  style={{ textDecoration: 'none' }}
-                >
-                  <Link2 size={13} /> Connect {selectedBank.name} Free via Teller ($0/mo · 100 Live Banks) <ExternalLink size={12} />
-                </a>
-              )}
-              {status?.plaid.configured && (
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
                   disabled={busy}
                   onClick={launchPlaidLink}
                 >
                   <Link2 size={13} /> Sign in to {selectedBank.name} via Plaid Link
                 </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-emerald btn-sm"
+                  onClick={() => jumpToSection('sec-plaid')}
+                >
+                  <Link2 size={13} /> Sign in to {selectedBank.name} Free via Plaid ($0 Trial · 10 Live Banks) →
+                </button>
               )}
-              <a
-                href="https://beta-bridge.simplefin.org/"
-                target="_blank"
-                rel="noopener noreferrer"
+              <button
+                type="button"
                 className="btn btn-sm"
-                style={{ textDecoration: 'none' }}
+                onClick={() => jumpToSection('sec-simplefin')}
               >
-                SimpleFIN Bridge <ExternalLink size={12} />
-              </a>
+                Or Connect via SimpleFIN ($1.50/mo) →
+              </button>
               <a
                 href={selectedBank.portalUrl}
                 target="_blank"
@@ -803,11 +711,11 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
                 Or Open {selectedBank.name} for CSV/OFX <ExternalLink size={12} />
               </a>
             </div>
-            {!status?.teller?.configured && !status?.plaid.configured && (
+            {!status?.plaid.configured && (
               <div style={{ fontSize: 11.5, color: 'var(--text-dim)', marginTop: 8 }}>
-                Tip: Enter your free Teller Application ID in the <strong>Teller Connect ($0 Free)</strong>{' '}
-                card below to sign into {selectedBank.name} right inside Liquid Money for $0/mo — it stays
-                connected permanently and refreshes automatically every time you reopen the app!
+                Tip: Tap the green button above to jump to the 3-step <strong>Plaid Free Trial ($0/mo)</strong>{' '}
+                setup — once you paste your free Plaid Client ID &amp; Secret, tapping {selectedBank.name}{' '}
+                launches {selectedBank.name}&apos;s official OAuth login directly inside Liquid Money!
               </div>
             )}
           </div>
@@ -822,8 +730,8 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
               <Sparkles size={16} color="#38bdf8" /> 100% Free Forever ($0/mo) Auto-Capture — iPhone, Android &amp; Bank Alerts
             </div>
             <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 3 }}>
-              Never want to pay Plaid or SimpleFIN a monthly fee? Capture transactions automatically
-              from Apple Pay, Android Google Wallet / bank notifications, or pasted bank alerts for $0 forever.
+              Want $0/mo forever with <strong>zero API keys, zero 10-bank cap, and no monthly bridge fee</strong>?
+              Capture transactions automatically from Apple Pay, Android Google Wallet / bank notifications, or pasted bank alerts.
             </p>
           </div>
           <div className="segmented">
@@ -993,7 +901,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
             Because Liquid Money runs 100% privately on your phone with no company server,{' '}
             <strong>CSV/OFX Bank Statement Imports</strong>, <strong>iPhone/Android Auto-Capture</strong>, &amp;{' '}
             <strong>Manual/Cash Entries</strong> work right away offline. To enable{' '}
-            <strong>1-click Live Bank Logins (Teller $0 Free, SimpleFIN &amp; Plaid)</strong>{' '}
+            <strong>1-click Live Bank-App Logins (Plaid $0 Free Trial &amp; SimpleFIN)</strong>{' '}
             directly from your phone, paste your free stateless Cloudflare Worker Relay URL below
             (takes 1 minute, $0/mo, stores zero data — see <code>cloudflare-worker/README.md</code>):
           </p>
@@ -1013,132 +921,138 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
       )}
 
       <div className="dashboard-grid">
-        {/* 0. Teller Connect ($0/mo FREE — Up to 100 LIVE U.S. Bank Connections!) */}
-        <div id="sec-teller" className="card card-expanded-span" style={{ borderColor: 'rgba(16, 185, 129, 0.45)' }}>
+        {/* 1. Plaid Link — Free Trial ($0/mo · Up to 10 Live Official Bank-App OAuth Connections!) */}
+        <div id="sec-plaid" className="card card-expanded-span" style={{ borderColor: 'rgba(16, 185, 129, 0.45)' }}>
           <div className="card-header">
             <div className="card-title">
-              <Link2 size={16} color="#10b981" /> Teller Connect — Free Live U.S. Bank Logins
-              <span className="pill pill-credit">$0/mo · Up to 100 Live Banks</span>
+              <Link2 size={16} color="#10b981" /> Plaid Link — Official Bank-App OAuth Login (12,000+ Banks)
+              <span className="pill pill-credit">$0/mo Free Trial · Up to 10 Live Banks</span>
+              {status?.plaid.configured && (
+                <span className="pill pill-fuzzy">{status.plaid.env} ready</span>
+              )}
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
-              {status?.teller?.configured && (
+              {status?.plaid.configured && (
                 <button
                   type="button"
                   className="btn btn-emerald btn-sm"
                   disabled={busy}
-                  onClick={launchTellerConnect}
+                  onClick={launchPlaidLink}
                 >
-                  <Link2 size={13} /> Connect Bank via Teller
+                  <Link2 size={13} /> Open Bank Login (Plaid Link)
                 </button>
               )}
-              {status?.teller && status.teller.connections.length > 0 && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={busy}
-                  onClick={handleTellerSync}
-                >
-                  <RefreshCw size={13} /> Sync Teller ({status.teller.connections.length})
+              {status && status.plaid.connections.length > 0 && (
+                <button type="button" className="btn btn-sm" disabled={busy} onClick={handlePlaidSync}>
+                  <RefreshCw size={13} /> Sync Plaid ({status.plaid.connections.length})
                 </button>
               )}
             </div>
           </div>
-          <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 12, lineHeight: 1.5 }}>
-            <strong>Best $0/month option for permanent live bank feeds:</strong> Teller&apos;s free
-            Developer tier supports up to <strong>100 real live U.S. bank connections</strong>{' '}
-            (Chase, Bank of America, Citi, Capital One, Amex, Wells Fargo, etc.) with no monthly
-            fee. Sign in once through Teller Connect and Liquid Money automatically refreshes on every reopen.
+          <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 10, lineHeight: 1.5 }}>
+            <strong>Best $0/month option for real bank-app authentication:</strong> Plaid&apos;s{' '}
+            <strong>Free Trial Plan</strong> is <strong>$0/mo for personal use</strong> (up to{' '}
+            <strong>10 real live banks</strong> — Chase, Bank of America, Citi, Wells Fargo, Capital
+            One, Amex, Discover &amp; brokerages, including real credit limits &amp; APRs) using each
+            bank&apos;s official OAuth app login screen. <em>Plaid only charges if you exceed 10 live connections or run a paid commercial app.</em>
           </p>
-
+          <ol style={{ paddingLeft: 18, fontSize: 12.5, color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 12 }}>
+            <li>Tap <strong>1. Sign Up Free on Plaid</strong> below and choose the <strong>Free Trial Plan ($0/mo)</strong>.</li>
+            <li>Tap <strong>2. Copy Client ID &amp; Secret</strong>, select <strong>Production (Free 10-Bank Trial)</strong> below, and click <strong>Save Encrypted Keys</strong>.</li>
+            <li>Click <strong>Open Bank Login (Plaid Link)</strong> to sign in through your bank&apos;s official app/OAuth screen!</li>
+          </ol>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
             <a
-              href="https://teller.io/"
+              href="https://dashboard.plaid.com/signup"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-emerald btn-sm"
+              style={{ textDecoration: 'none' }}
+            >
+              <ExternalLink size={13} /> 1. Sign Up Free on Plaid ($0 Trial)
+            </a>
+            <a
+              href="https://dashboard.plaid.com/developers/keys"
               target="_blank"
               rel="noopener noreferrer"
               className="btn btn-sm"
               style={{ textDecoration: 'none' }}
             >
-              Get Free Teller App ID ($0) <ExternalLink size={12} />
+              <ExternalLink size={13} /> 2. Copy Client ID &amp; Secret
             </a>
-            {status?.teller?.configured && (
-              <span className="pill pill-credit">
-                <CheckCircle2 size={11} /> Configured ({status.teller.env})
-              </span>
-            )}
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10, alignItems: 'end' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div className="form-grid">
+              <div className="field">
+                <label>Environment</label>
+                <select
+                  className="select"
+                  value={plaidEnv}
+                  onChange={(e) => setPlaidEnv(e.target.value as 'sandbox' | 'production')}
+                >
+                  <option value="production">Production ($0 Free Trial — Up to 10 Live Real Banks)</option>
+                  <option value="sandbox">Sandbox ($0 Free — Instant Test Banks)</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>Plaid Client ID</label>
+                <input
+                  className="input mono"
+                  placeholder={status?.plaid.clientIdPreview || 'Paste client_id'}
+                  value={plaidClientId}
+                  onChange={(e) => setPlaidClientId(e.target.value)}
+                />
+              </div>
+            </div>
             <div className="field">
-              <label>Teller Application ID</label>
+              <label>Plaid Secret</label>
               <input
+                type="password"
                 className="input mono"
-                placeholder="app_xxxxxxxxxxxxxx"
-                value={tellerAppId}
-                onChange={(e) => setTellerAppId(e.target.value)}
+                placeholder="Encrypted with AES-256-GCM on save"
+                value={plaidSecret}
+                onChange={(e) => setPlaidSecret(e.target.value)}
               />
             </div>
-            <div className="field">
-              <label>Environment</label>
-              <select
-                className="select"
-                value={tellerEnv}
-                onChange={(e) => setTellerEnv(e.target.value as 'development' | 'sandbox' | 'production')}
-              >
-                <option value="development">Development ($0 Free — 100 Live Real Banks)</option>
-                <option value="sandbox">Sandbox ($0 Free — Instant Test Banks)</option>
-                <option value="production">Production</option>
-              </select>
-            </div>
-            {!status?.staticPwaMode && tellerEnv !== 'sandbox' && (
-              <>
-                <div className="field">
-                  <label>Client Cert (certificate.pem)</label>
-                  <input
-                    className="input mono"
-                    placeholder="Paste -----BEGIN CERTIFICATE-----..."
-                    value={tellerCertPem}
-                    onChange={(e) => setTellerCertPem(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label>Private Key (private_key.pem)</label>
-                  <input
-                    type="password"
-                    className="input mono"
-                    placeholder="Paste -----BEGIN PRIVATE KEY-----..."
-                    value={tellerKeyPem}
-                    onChange={(e) => setTellerKeyPem(e.target.value)}
-                  />
-                </div>
-              </>
-            )}
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              disabled={busy || !tellerAppId.trim()}
-              onClick={saveTeller}
-            >
-              Save Teller Setup
-            </button>
-          </div>
 
-          {status?.teller && status.teller.connections.length > 0 && (
-            <div style={{ marginTop: 12, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              {status.teller.connections.map((c) => (
-                <span key={c.id} className="pill pill-credit">
-                  <CheckCircle2 size={11} /> {c.label} · Auto-Sync ON
-                </span>
-              ))}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy || !plaidClientId.trim() || !plaidSecret.trim()}
+                onClick={savePlaid}
+              >
+                Save Encrypted Keys
+              </button>
+              <button
+                type="button"
+                className="btn btn-emerald"
+                disabled={busy || !status?.plaid.configured}
+                onClick={launchPlaidLink}
+              >
+                Open Bank Login (Plaid Link)
+              </button>
+              {status?.plaid.configured && status.plaid.env === 'sandbox' && (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy}
+                  onClick={handlePlaidSandboxQuickLink}
+                >
+                  1-Click Sandbox Test Bank
+                </button>
+              )}
             </div>
-          )}
+          </div>
         </div>
 
-        {/* 1. SimpleFIN Bridge (Non-Plaid live bank sync!) */}
+        {/* 2. SimpleFIN Bridge (16,000+ Banks via 1 Token) */}
         <div id="sec-simplefin" className="card">
           <div className="card-header">
             <div className="card-title">
-              <Link2 size={16} color="#10b981" /> SimpleFIN Bridge (No Plaid Needed)
-              <span className="pill pill-credit">Easiest Live Sync</span>
+              <Link2 size={16} color="#10b981" /> SimpleFIN Bridge (No API Keys Needed)
+              <span className="pill pill-fuzzy">$1.50/mo · Easiest 1-Token Setup</span>
             </div>
             {status && status.simplefin.connections.length > 0 && (
               <button
@@ -1152,8 +1066,8 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
             )}
           </div>
           <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 10 }}>
-            Syncs thousands of US & Canadian credit cards and banks via MX ($1.50/mo) with instant
-            personal setup — no commercial approval wait.
+            Syncs 16,000+ US &amp; Canadian credit cards, banks, and brokerages via MX ($1.50/mo)
+            with a single paste-once Setup Token — no developer keys needed.
           </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
             <a
@@ -1200,7 +1114,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
               disabled={busy || !sfinToken.trim()}
               onClick={handleSimpleFinClaim}
             >
-              <Shield size={14} /> Claim Token & Encrypt in Vault
+              <Shield size={14} /> Claim Token &amp; Encrypt in Vault
             </button>
 
             {status && status.simplefin.connections.length > 0 && (
@@ -1212,111 +1126,6 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
                 ))}
               </div>
             )}
-          </div>
-        </div>
-
-        {/* 2. Plaid (12,000+ Institutions) with direct links to obtain Client ID & Secret */}
-        <div id="sec-plaid" className="card">
-          <div className="card-header">
-            <div className="card-title">
-              <Link2 size={16} color="#6366f1" /> Plaid (12,000+ Institutions)
-              {status?.plaid.configured && (
-                <span className="pill pill-fuzzy">{status.plaid.env} ready</span>
-              )}
-            </div>
-            {status && status.plaid.connections.length > 0 && (
-              <button type="button" className="btn btn-sm" disabled={busy} onClick={handlePlaidSync}>
-                <RefreshCw size={13} /> Sync Plaid
-              </button>
-            )}
-          </div>
-          <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 10 }}>
-            Covers Chase, Amex, Capital One, Citi, Discover, BofA, Wells Fargo & brokerages — plus
-            real credit limits & APRs. Free Sandbox & Limited Production keys available:
-          </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-            <a
-              href="https://dashboard.plaid.com/signup"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-sm"
-              style={{ textDecoration: 'none' }}
-            >
-              <ExternalLink size={13} /> 1. Free Plaid Account
-            </a>
-            <a
-              href="https://dashboard.plaid.com/developers/keys"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-sm"
-              style={{ textDecoration: 'none' }}
-            >
-              <ExternalLink size={13} /> 2. Copy Client ID & Secret
-            </a>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div className="form-grid">
-              <div className="field">
-                <label>Environment</label>
-                <select
-                  className="select"
-                  value={plaidEnv}
-                  onChange={(e) => setPlaidEnv(e.target.value as 'sandbox' | 'production')}
-                >
-                  <option value="sandbox">Sandbox (Free Testing)</option>
-                  <option value="production">Limited Production / Live</option>
-                </select>
-              </div>
-              <div className="field">
-                <label>Plaid Client ID</label>
-                <input
-                  className="input mono"
-                  placeholder={status?.plaid.clientIdPreview || 'Paste client_id'}
-                  value={plaidClientId}
-                  onChange={(e) => setPlaidClientId(e.target.value)}
-                />
-              </div>
-            </div>
-            <div className="field">
-              <label>Plaid Secret</label>
-              <input
-                type="password"
-                className="input mono"
-                placeholder="Encrypted with AES-256-GCM on save"
-                value={plaidSecret}
-                onChange={(e) => setPlaidSecret(e.target.value)}
-              />
-            </div>
-
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={busy || !plaidClientId.trim() || !plaidSecret.trim()}
-                onClick={savePlaid}
-              >
-                Save Encrypted Keys
-              </button>
-              <button
-                type="button"
-                className="btn"
-                disabled={busy || !status?.plaid.configured}
-                onClick={launchPlaidLink}
-              >
-                Open Plaid Link
-              </button>
-              {status?.plaid.configured && status.plaid.env === 'sandbox' && (
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={busy}
-                  onClick={handlePlaidSandboxQuickLink}
-                >
-                  1-Click Sandbox Test Bank
-                </button>
-              )}
-            </div>
           </div>
         </div>
 

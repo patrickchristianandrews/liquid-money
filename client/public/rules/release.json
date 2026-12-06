@@ -1,10 +1,10 @@
 {
-  "appVersion": "1.4.0",
+  "appVersion": "1.4.1",
   "rulesVersion": "2026.1",
   "releasedAt": "2026-12-05",
   "highlights": [
-    "Teller Connect ($0/mo Free — up to 100 LIVE U.S. Bank Connections!) integrated in both Phone PWA and Local Server with automatic refresh on reopen",
-    "Free Stateless Cloudflare Worker Relay updated with native Teller mTLS certificate support",
+    "Plaid Link Free Trial ($0/mo for up to 10 live official bank-app OAuth connections) promoted to #1 live bank login with direct signup & 3-step inline setup",
+    "Removed discontinued Teller.io signup promo and unified all Plaid vs. SimpleFIN vs. $0 phone auto-capture explanations",
     "100% Free iPhone Apple Pay & Android Notification/Share Auto-Capture + Smart Bank Alert Parser",
     "50-State + DC Tax & Cash Tips Estimator, Upcoming Bills Due Reminders, and Full Transaction Editor"
   ]
