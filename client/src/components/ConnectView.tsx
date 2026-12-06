@@ -74,6 +74,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
   const [stmtContent, setStmtContent] = useState('');
   const [invertSign, setInvertSign] = useState(true);
   const [smartText, setSmartText] = useState('');
+  const [selectedDownloadBank, setSelectedDownloadBank] = useState<string>('Chase');
 
   // Add account / card / cash form
   const [manualAcct, setManualAcct] = useState({
@@ -99,18 +100,127 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
   const [plaidSecret, setPlaidSecret] = useState('');
 
   const POPULAR_BANKS = [
-    { name: 'Chase', portalUrl: 'https://secure.chase.com/', color: '#2563eb' },
-    { name: 'Citi', portalUrl: 'https://online.citi.com/', color: '#0284c7' },
-    { name: 'Bank of America', portalUrl: 'https://www.bankofamerica.com/', color: '#dc2626' },
-    { name: 'Capital One', portalUrl: 'https://myaccounts.capitalone.com/', color: '#0f766e' },
-    { name: 'American Express', portalUrl: 'https://www.americanexpress.com/en-us/account/login', color: '#0ea5e9' },
-    { name: 'Wells Fargo', portalUrl: 'https://connect.secure.wellsfargo.com/', color: '#d97706' },
-    { name: 'Discover', portalUrl: 'https://portal.discover.com/', color: '#ea580c' },
-    { name: 'Fidelity', portalUrl: 'https://www.fidelity.com/', color: '#16a34a' },
-    { name: 'PayPal', portalUrl: 'https://www.paypal.com/myaccount/statements/', color: '#3b82f6' },
-    { name: 'Venmo', portalUrl: 'https://account.venmo.com/statement', color: '#06b6d4' },
-    { name: 'Cash App', portalUrl: 'https://cash.app/account/activity', color: '#22c55e' },
-    { name: 'Affirm', portalUrl: 'https://www.affirm.com/dashboard', color: '#6366f1' },
+    {
+      name: 'Chase',
+      portalUrl: 'https://secure.chase.com/',
+      buttonLabel: 'Open Chase Account Activity',
+      steps: 'Sign in → click your checking or credit card → click the Download icon (↓) above your transactions → choose "Spreadsheet (Excel, CSV)" → pick date range → Download.',
+      color: '#2563eb',
+      invertSign: true,
+    },
+    {
+      name: 'Apple Card',
+      portalUrl: 'https://card.apple.com/',
+      buttonLabel: 'Open Apple Card Portal (or use iPhone Wallet)',
+      steps: 'On iPhone: Wallet app → Apple Card → Card Balance → scroll to any past month → Export Transactions → CSV. On web: sign in at card.apple.com → Statements → Download CSV.',
+      color: '#94a3b8',
+      invertSign: false,
+    },
+    {
+      name: 'Citi',
+      portalUrl: 'https://online.citi.com/',
+      buttonLabel: 'Open Citi Transactions',
+      steps: 'Sign in → click your card → View Transactions / Activity → click Download (or View & Download) → choose CSV → Download.',
+      color: '#0284c7',
+      invertSign: false,
+    },
+    {
+      name: 'Bank of America',
+      portalUrl: 'https://secure.bankofamerica.com/login/sign-in/signOnV2Screen.go',
+      buttonLabel: 'Open Bank of America Activity',
+      steps: 'Sign in → click your checking or card → click Download above the transaction list → choose "Microsoft Excel Format (CSV)" and date range → Download.',
+      color: '#dc2626',
+      invertSign: true,
+    },
+    {
+      name: 'Capital One',
+      portalUrl: 'https://myaccounts.capitalone.com/',
+      buttonLabel: 'Open Capital One Transactions',
+      steps: 'Sign in → click your card or bank account → click "Download Transactions" → select CSV and date range → Export.',
+      color: '#0f766e',
+      invertSign: false,
+    },
+    {
+      name: 'American Express',
+      portalUrl: 'https://global.americanexpress.com/activity',
+      buttonLabel: 'Open Amex Statements & Activity',
+      steps: 'Sign in → opens Statements & Activity → pick date range → click the Download icon → choose CSV (include all details) → Download.',
+      color: '#0ea5e9',
+      invertSign: false,
+    },
+    {
+      name: 'Wells Fargo',
+      portalUrl: 'https://connect.secure.wellsfargo.com/auth/login/present',
+      buttonLabel: 'Open Wells Fargo Account Activity',
+      steps: 'Sign in → Accounts → Download Account Activity → pick your account & dates → choose "Comma Delimited (CSV)" → Download.',
+      color: '#d97706',
+      invertSign: true,
+    },
+    {
+      name: 'Discover',
+      portalUrl: 'https://portal.discover.com/customersvcs/universalLogin/ac_main',
+      buttonLabel: 'Open Discover Activity & Statements',
+      steps: 'Sign in → Activity & Statements → choose Current or Past Statement → click Download → CSV.',
+      color: '#ea580c',
+      invertSign: false,
+    },
+    {
+      name: 'Fidelity',
+      portalUrl: 'https://digital.fidelity.com/ftgw/digital/portfolio/activity',
+      buttonLabel: 'Open Fidelity Activity & Orders',
+      steps: 'Sign in → opens Activity & Orders → choose time period → click the Download (↓) icon at top right → CSV.',
+      color: '#16a34a',
+      invertSign: true,
+    },
+    {
+      name: 'PayPal',
+      portalUrl: 'https://www.paypal.com/reports/dlog',
+      buttonLabel: 'Open PayPal Activity Download (CSV)',
+      steps: 'Sign in → opens Activity Download directly → choose Date Range → Format: CSV → Create Report → Download.',
+      color: '#3b82f6',
+      invertSign: true,
+    },
+    {
+      name: 'Venmo',
+      portalUrl: 'https://account.venmo.com/statement',
+      buttonLabel: 'Open Venmo CSV Statements',
+      steps: 'Sign in via browser → opens Statements directly → pick any month → click "Download CSV".',
+      color: '#06b6d4',
+      invertSign: true,
+    },
+    {
+      name: 'Cash App',
+      portalUrl: 'https://cash.app/account/activity',
+      buttonLabel: 'Open Cash App Activity & Statements',
+      steps: 'Sign in → opens Activity/Statements directly → tap Statements (or Export CSV) → pick date range → Download CSV.',
+      color: '#22c55e',
+      invertSign: true,
+    },
+    {
+      name: 'Google Pay / Takeout',
+      portalUrl: 'https://pay.google.com/gp/w/u/0/home/activity',
+      buttonLabel: 'Open Google Wallet / Pay Activity',
+      steps: 'View past Google Wallet taps at pay.google.com, or export your full Google Pay CSV history via takeout.google.com (select "Google Pay"). For full bank statements, pick your card bank above!',
+      color: '#4285f4',
+      invertSign: true,
+    },
+    {
+      name: 'Affirm',
+      portalUrl: 'https://www.affirm.com/dashboard',
+      buttonLabel: 'Open Affirm Loans Dashboard',
+      steps: 'Sign in → view active payment plans & balances → copy lines into Tab 1 (Paste Alert) or add your balance in Tab 3.',
+      color: '#6366f1',
+      invertSign: false,
+    },
+  ];
+
+  const SHOPPING_LINKS = [
+    { name: 'Amazon Data Export (CSV)', url: 'https://www.amazon.com/hz/privacy-central/data-requests/preview.html' },
+    { name: 'Amazon Orders', url: 'https://www.amazon.com/gp/css/order-history' },
+    { name: 'Target Orders', url: 'https://www.target.com/orders' },
+    { name: 'Costco Orders', url: 'https://www.costco.com/OrderStatusCmd' },
+    { name: 'Walmart Orders', url: 'https://www.walmart.com/orders' },
+    { name: 'Home Depot Orders', url: 'https://www.homedepot.com/myaccount/order-history' },
   ];
 
   const SERVICE_PRESETS = [
@@ -761,37 +871,77 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
               <Upload size={16} color="#10b981" /> Import Past Transactions From Any Bank (CSV / OFX / QFX)
             </div>
           </div>
-          <ol style={{ paddingLeft: 18, fontSize: 13, color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 14, lineHeight: 1.5 }}>
-            <li><strong>Download your past activity:</strong> Tap your bank below, sign in, open your card or checking account, and choose <strong>Download / Export → CSV</strong> (or OFX/QFX) for the past months or year you want. <em>(On iPhone Apple Card: open Wallet → Apple Card → Card Balance → pick a month → Export Transactions → CSV.)</em></li>
-            <li><strong>Pick the matching account below</strong> (need to create it first? Tap <strong>Tab 3</strong> above — takes 10 seconds).</li>
-            <li><strong>Choose your downloaded file</strong> and tap <strong>Import Transactions</strong> — Liquid Money automatically cleans store names, categorizes spending, and skips duplicates!</li>
-          </ol>
+          <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 10 }}>
+            <strong>Step 1: Tap your bank, card, or wallet below</strong> for the direct link and exact
+            clicks to download your past CSV/OFX file (we also auto-set the right +/- format for that bank!):
+          </p>
 
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(135px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(138px, 1fr))',
               gap: 8,
-              marginBottom: 16,
+              marginBottom: 12,
             }}
           >
-            {POPULAR_BANKS.map((bank) => (
-              <a
-                key={bank.name}
-                href={bank.portalUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn btn-sm"
-                style={{ justifyContent: 'space-between', textDecoration: 'none', padding: '8px 10px' }}
-              >
-                <span style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+            {POPULAR_BANKS.map((bank) => {
+              const isSel = selectedDownloadBank === bank.name;
+              return (
+                <button
+                  key={bank.name}
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setSelectedDownloadBank(bank.name);
+                    setInvertSign(bank.invertSign);
+                  }}
+                  style={{
+                    justifyContent: 'flex-start',
+                    padding: '8px 10px',
+                    borderColor: isSel ? bank.color : undefined,
+                    background: isSel ? 'rgba(99, 102, 241, 0.16)' : undefined,
+                  }}
+                >
                   <span className="account-dot" style={{ background: bank.color, flexShrink: 0 }} />
                   <span style={{ fontWeight: 600, fontSize: 12.5 }}>{bank.name}</span>
-                </span>
-                <ExternalLink size={11} />
-              </a>
-            ))}
+                </button>
+              );
+            })}
           </div>
+
+          {(() => {
+            const activeBank = POPULAR_BANKS.find((b) => b.name === selectedDownloadBank) || POPULAR_BANKS[0];
+            return (
+              <div
+                style={{
+                  padding: 13,
+                  borderRadius: 10,
+                  background: 'var(--bg-subtle)',
+                  border: `1px solid ${activeBank.color}`,
+                  marginBottom: 16,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span className="account-dot" style={{ background: activeBank.color }} />
+                    <strong style={{ fontSize: 14 }}>How to Download Your {activeBank.name} File</strong>
+                  </div>
+                  <a
+                    href={activeBank.portalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-emerald btn-sm"
+                    style={{ textDecoration: 'none' }}
+                  >
+                    {activeBank.buttonLabel} <ExternalLink size={12} />
+                  </a>
+                </div>
+                <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0, lineHeight: 1.5 }}>
+                  {activeBank.steps}
+                </p>
+              </div>
+            );
+          })()}
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', marginBottom: 12 }}>
             <div className="field" style={{ minWidth: 240 }}>
@@ -991,18 +1141,31 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="card-header" style={{ marginBottom: 6, flexWrap: 'wrap', gap: 8 }}>
           <div className="card-title">
-            <ShoppingBag size={16} color="#f59e0b" /> Amazon, Target, Costco &amp; Walmart Receipts
+            <ShoppingBag size={16} color="#f59e0b" /> Amazon, Target, Costco, Walmart &amp; Home Depot Receipts
           </div>
           {onNavigate && (
-            <button type="button" className="btn btn-sm" onClick={() => onNavigate('receipts')}>
-              Open Receipts →
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => onNavigate('receipts')}>
+              Upload Receipts →
             </button>
           )}
         </div>
-        <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0 }}>
-          Want to see the exact items inside your Amazon or big-box charges? Drop your order export
-          into <strong>Receipts</strong> and Liquid Money matches every item automatically.
+        <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 10 }}>
+          Go straight to your order history below to download/export itemized purchases, then upload them in <strong>Receipts</strong>:
         </p>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          {SHOPPING_LINKS.map((s) => (
+            <a
+              key={s.name}
+              href={s.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-sm"
+              style={{ textDecoration: 'none' }}
+            >
+              {s.name} <ExternalLink size={11} />
+            </a>
+          ))}
+        </div>
       </div>
 
       {/* Collapsible Advanced / Optional Live Bank Sync Drawer (Hidden by Default!) */}
