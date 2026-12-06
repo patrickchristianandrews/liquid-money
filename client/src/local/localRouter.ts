@@ -1286,17 +1286,152 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
     return { accounts: acctCount, transactions: txCount };
   };
 
+  const getBrowserTellerCfg = async (): Promise<{
+    applicationId: string;
+    environment: 'sandbox' | 'development' | 'production';
+  } | null> => {
+    const row = db.prepare("SELECT encrypted_payload FROM vault_secrets WHERE id = 'teller-config'").get() as
+      | { encrypted_payload: string }
+      | undefined;
+    if (!row) return null;
+    try {
+      return await decryptJsonWithActiveKey<{
+        applicationId: string;
+        environment: 'sandbox' | 'development' | 'production';
+      }>(row.encrypted_payload);
+    } catch {
+      return null;
+    }
+  };
+
+  const runBrowserTellerSync = async (): Promise<{ accounts: number; transactions: number }> => {
+    const items = db.prepare("SELECT id, label, encrypted_payload FROM vault_secrets WHERE provider = 'teller_item'").all() as Array<{
+      id: string;
+      label: string;
+      encrypted_payload: string;
+    }>;
+    if (items.length === 0) return { accounts: 0, transactions: 0 };
+    const aliases = db.prepare('SELECT * FROM merchant_aliases').all() as unknown as MerchantAlias[];
+    const now = new Date().toISOString();
+    let totalAccts = 0;
+    let totalTxs = 0;
+
+    for (const item of items) {
+      const dec = await decryptJsonWithActiveKey<{ accessToken: string; institutionName: string }>(
+        item.encrypted_payload
+      );
+      const authHeader = 'Basic ' + btoa(`${dec.accessToken}:`);
+      const aResp = await relayFetch('https://api.teller.io/accounts', {
+        method: 'GET',
+        headers: { Authorization: authHeader, Accept: 'application/json' },
+      });
+      if (!aResp.ok) throw new Error(`Teller sync failed (${aResp.status}).`);
+      const tellerAccts = (await aResp.json()) as Array<{
+        id: string;
+        name: string;
+        last_four?: string;
+        type: string;
+        subtype?: string;
+        institution?: { name?: string };
+      }>;
+
+      for (const a of tellerAccts) {
+        let balVal = 0;
+        try {
+          const bResp = await relayFetch(`https://api.teller.io/accounts/${encodeURIComponent(a.id)}/balances`, {
+            method: 'GET',
+            headers: { Authorization: authHeader, Accept: 'application/json' },
+          });
+          if (bResp.ok) {
+            const bj = (await bResp.json()) as { ledger?: string | null; available?: string | null };
+            balVal = Math.abs(Number(bj.ledger ?? bj.available ?? 0)) || 0;
+          }
+        } catch {
+          // ignore optional balance failure
+        }
+
+        const extId = `teller-${a.id}`;
+        const isLiab = a.type === 'credit' || a.type === 'loan' ? 1 : 0;
+        const ex = db.prepare('SELECT id FROM accounts WHERE external_id = ?').get(extId) as { id: string } | undefined;
+        let acctId = ex?.id;
+        if (!acctId) {
+          acctId = `acct-tl-${uuid().slice(0, 8)}`;
+          db.prepare(`
+            INSERT INTO accounts (id, external_id, provider, institution, name, mask, type, subtype, color, balance, currency, is_liability, last_synced, created_at)
+            VALUES (?, ?, 'teller', ?, ?, ?, ?, ?, ?, ?, 'USD', ?, ?, ?)
+          `).run(
+            acctId, extId, a.institution?.name || dec.institutionName, a.name, a.last_four || null,
+            a.type || 'depository', a.subtype || a.type || 'checking', isLiab ? '#6366f1' : '#10b981',
+            Number(balVal.toFixed(2)), isLiab, now, now
+          );
+        } else {
+          db.prepare('UPDATE accounts SET balance = ?, last_synced = ? WHERE id = ?').run(
+            Number(balVal.toFixed(2)), now, acctId
+          );
+        }
+        totalAccts++;
+
+        const tResp = await relayFetch(
+          `https://api.teller.io/accounts/${encodeURIComponent(a.id)}/transactions?count=120`,
+          { method: 'GET', headers: { Authorization: authHeader, Accept: 'application/json' } }
+        );
+        if (!tResp.ok) continue;
+        const txs = (await tResp.json()) as Array<{
+          id: string;
+          date: string;
+          amount: string | number;
+          description: string;
+          status?: string;
+          details?: { category?: string; counterparty?: { name?: string } };
+        }>;
+        for (const t of txs) {
+          const txExt = `teller-tx-${t.id}`;
+          if (db.prepare('SELECT id FROM transactions WHERE external_id = ?').get(txExt)) continue;
+          const rawAmt = Number(t.amount || 0);
+          const isCredit = isLiab === 1 ? rawAmt < 0 : rawAmt > 0;
+          const dir: 'debit' | 'credit' = isCredit ? 'credit' : 'debit';
+          const rawDesc = (t.details?.counterparty?.name || t.description || 'Bank Transaction').trim();
+          const norm = normalizeMerchantName(rawDesc, aliases);
+          db.prepare(`
+            INSERT INTO transactions (id, account_id, external_id, date, amount, direction, raw_name, merchant_name, store_name, category, pending, is_amazon, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(
+            `tx-${uuid().slice(0, 12)}`, acctId, txExt, t.date, Number(Math.abs(rawAmt).toFixed(2)), dir,
+            t.description || rawDesc, norm.storeName, norm.storeName,
+            norm.suggestedCategory || t.details?.category || 'Uncategorized',
+            t.status === 'pending' ? 1 : 0, norm.isAmazon ? 1 : 0, now
+          );
+          totalTxs++;
+        }
+      }
+      db.prepare('UPDATE vault_secrets SET updated_at = ? WHERE id = ?').run(now, item.id);
+    }
+    if (totalAccts > 0) reconcileAmazonTransactions();
+    return { accounts: totalAccts, transactions: totalTxs };
+  };
+
   if (method === 'GET' && pathname === '/connectors/status') {
     const plaidCfg = await getBrowserPlaidCfg();
+    const tellerCfg = await getBrowserTellerCfg();
     const plaidConnections = db
       .prepare("SELECT id, label, updated_at FROM vault_secrets WHERE provider = 'plaid_item' ORDER BY updated_at DESC")
       .all();
     const simplefinConnections = db
       .prepare("SELECT id, label, updated_at FROM vault_secrets WHERE provider = 'simplefin' ORDER BY updated_at DESC")
       .all();
+    const tellerConnections = db
+      .prepare("SELECT id, label, updated_at FROM vault_secrets WHERE provider = 'teller_item' ORDER BY updated_at DESC")
+      .all();
     return {
       staticPwaMode: true,
       relayUrl: getRelayUrl(),
+      teller: {
+        configured: Boolean(tellerCfg),
+        applicationId: tellerCfg?.applicationId || null,
+        env: tellerCfg?.environment || 'development',
+        hasCert: Boolean(getRelayUrl()),
+        connections: tellerConnections,
+      },
       plaid: {
         configured: Boolean(plaidCfg),
         env: plaidCfg?.env || 'sandbox',
@@ -1307,6 +1442,47 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
         connections: simplefinConnections,
       },
     } as T;
+  }
+
+  if (method === 'POST' && pathname === '/connectors/teller/config') {
+    const applicationId = String(body.applicationId || '').trim();
+    if (!applicationId) throw new Error('Teller Application ID is required.');
+    const environment =
+      body.environment === 'production' || body.environment === 'sandbox' ? body.environment : 'development';
+    const enc = await encryptJsonWithActiveKey({ applicationId, environment });
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO vault_secrets (id, provider, label, encrypted_payload, created_at, updated_at)
+      VALUES ('teller-config', 'teller_config', ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET label = excluded.label, encrypted_payload = excluded.encrypted_payload, updated_at = excluded.updated_at
+    `).run(`Teller (${environment})`, enc, now, now);
+    return finalize({ ok: true }) as Promise<T>;
+  }
+
+  if (method === 'POST' && pathname === '/connectors/teller/enroll') {
+    const accessToken = String(body.accessToken || '').trim();
+    if (!accessToken) throw new Error('Teller access token is required.');
+    const label = String(body.institutionName || 'Teller Connected Bank').trim();
+    const enc = await encryptJsonWithActiveKey({
+      accessToken,
+      enrollmentId: body.enrollmentId ? String(body.enrollmentId) : undefined,
+      institutionName: label,
+    });
+    const now = new Date().toISOString();
+    const id = `teller-${uuid().slice(0, 10)}`;
+    db.prepare(`
+      INSERT INTO vault_secrets (id, provider, label, encrypted_payload, created_at, updated_at)
+      VALUES (?, 'teller_item', ?, ?, ?, ?)
+    `).run(id, label, enc, now, now);
+    const synced = await runBrowserTellerSync();
+    setMeta('last_auto_sync', now);
+    return finalize({ ok: true, id, synced }) as Promise<T>;
+  }
+
+  if (method === 'POST' && pathname === '/connectors/teller/sync') {
+    const synced = await runBrowserTellerSync();
+    setMeta('last_auto_sync', new Date().toISOString());
+    return finalize({ ok: true, ...synced }) as Promise<T>;
   }
 
   if (method === 'PUT' && pathname === '/connectors/relay') {
@@ -1475,14 +1651,24 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
   };
 
   if (method === 'POST' && pathname === '/connectors/auto-sync') {
+    const tellerCount = (db.prepare("SELECT COUNT(*) as c FROM vault_secrets WHERE provider = 'teller_item'").get() as { c: number }).c;
     const plaidCount = (db.prepare("SELECT COUNT(*) as c FROM vault_secrets WHERE provider = 'plaid_item'").get() as { c: number }).c;
     const sfinCount = (db.prepare("SELECT COUNT(*) as c FROM vault_secrets WHERE provider = 'simplefin'").get() as { c: number }).c;
-    if (plaidCount === 0 && sfinCount === 0) {
+    if (tellerCount === 0 && plaidCount === 0 && sfinCount === 0) {
       return { ok: true, connectedCount: 0, accounts: 0, transactions: 0, lastAutoSync: getMeta('last_auto_sync') } as T;
     }
     let accounts = 0;
     let transactions = 0;
     const errors: string[] = [];
+    if (tellerCount > 0) {
+      try {
+        const t = await runBrowserTellerSync();
+        accounts += t.accounts;
+        transactions += t.transactions;
+      } catch (e) {
+        errors.push((e as Error).message);
+      }
+    }
     if (plaidCount > 0) {
       try {
         const p = await runBrowserPlaidSync();
@@ -1505,7 +1691,7 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
     setMeta('last_auto_sync', now);
     return finalize({
       ok: true,
-      connectedCount: plaidCount + sfinCount,
+      connectedCount: tellerCount + plaidCount + sfinCount,
       accounts,
       transactions,
       lastAutoSync: now,

@@ -23,6 +23,18 @@ declare global {
         onExit?: (err: { display_message?: string; error_message?: string } | null) => void;
       }) => { open: () => void };
     };
+    TellerConnect?: {
+      setup: (opts: {
+        applicationId: string;
+        environment?: 'sandbox' | 'development' | 'production';
+        products?: string[];
+        onSuccess: (auth: {
+          accessToken: string;
+          enrollment?: { id?: string; institution?: { name?: string } };
+        }) => void;
+        onExit?: () => void;
+      }) => { open: () => void };
+    };
   }
 }
 
@@ -35,6 +47,13 @@ interface Props {
 interface ConnectorStatus {
   staticPwaMode?: boolean;
   relayUrl?: string;
+  teller?: {
+    configured: boolean;
+    applicationId: string | null;
+    env: 'sandbox' | 'development' | 'production';
+    hasCert: boolean;
+    connections: Array<{ id: string; label: string; updated_at: string }>;
+  };
   plaid: {
     configured: boolean;
     env: string;
@@ -52,6 +71,12 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [showClearModal, setShowClearModal] = useState(false);
+
+  // Teller ($0 Free — 100 Live U.S. Bank Connections) form
+  const [tellerAppId, setTellerAppId] = useState('');
+  const [tellerEnv, setTellerEnv] = useState<'development' | 'sandbox' | 'production'>('development');
+  const [tellerCertPem, setTellerCertPem] = useState('');
+  const [tellerKeyPem, setTellerKeyPem] = useState('');
 
   // Plaid form
   const [plaidEnv, setPlaidEnv] = useState<'sandbox' | 'production'>('sandbox');
@@ -123,7 +148,81 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
     const res = await api<ConnectorStatus>('/connectors/status');
     setStatus(res);
     if (res.relayUrl !== undefined) setRelayUrl(res.relayUrl);
+    if (res.teller?.applicationId) setTellerAppId(res.teller.applicationId);
+    if (res.teller?.env) setTellerEnv(res.teller.env);
   }, []);
+
+  const saveTeller = () =>
+    runAction(async () => {
+      await api('/connectors/teller/config', {
+        method: 'POST',
+        body: JSON.stringify({
+          applicationId: tellerAppId.trim(),
+          environment: tellerEnv,
+          certPem: tellerCertPem.trim() || undefined,
+          keyPem: tellerKeyPem.trim() || undefined,
+        }),
+      });
+      setTellerCertPem('');
+      setTellerKeyPem('');
+      setNotice(
+        `Saved Teller (${tellerEnv}) configuration! Click "Connect Bank via Teller" to sign in for $0/mo.`
+      );
+    });
+
+  const launchTellerConnect = () =>
+    runAction(async () => {
+      const appId = status?.teller?.applicationId || tellerAppId.trim();
+      if (!appId) {
+        throw new Error('Enter and save your free Teller Application ID (from teller.io) below first.');
+      }
+      if (!window.TellerConnect) {
+        await new Promise<void>((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = 'https://cdn.teller.io/connect/connect.js';
+          s.onload = () => resolve();
+          s.onerror = () => reject(new Error('Failed to load Teller Connect SDK (check internet access).'));
+          document.head.appendChild(s);
+        });
+      }
+      const envToUse = status?.teller?.env || tellerEnv;
+      const tc = window.TellerConnect!.setup({
+        applicationId: appId,
+        environment: envToUse,
+        products: ['balance', 'transactions'],
+        onSuccess: async (auth) => {
+          await runAction(async () => {
+            const instName = auth.enrollment?.institution?.name || 'Teller Bank';
+            const res = await api<{ synced: { accounts: number; transactions: number } }>(
+              '/connectors/teller/enroll',
+              {
+                method: 'POST',
+                body: JSON.stringify({
+                  accessToken: auth.accessToken,
+                  enrollmentId: auth.enrollment?.id,
+                  institutionName: instName,
+                }),
+              }
+            );
+            setNotice(
+              `Connected ${instName} via Teller ($0 free)! Synced ${res.synced.accounts} account(s) & ${res.synced.transactions} transaction(s) — stays connected and auto-refreshes on reopen.`
+            );
+          });
+        },
+        onExit: () => {
+          // user closed Teller modal
+        },
+      });
+      tc.open();
+    });
+
+  const handleTellerSync = () =>
+    runAction(async () => {
+      const res = await api<{ accounts: number; transactions: number }>('/connectors/teller/sync', {
+        method: 'POST',
+      });
+      setNotice(`Teller sync complete: ${res.accounts} account(s), ${res.transactions} new transaction(s).`);
+    });
 
   const saveRelayUrl = () =>
     runAction(async () => {
@@ -408,14 +507,21 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
     setNotice(null);
   };
 
+  const jumpToSection = (sectionId: string, captureTab?: 'paste' | 'iphone' | 'android') => {
+    if (captureTab) setAutoCaptureTab(captureTab);
+    window.setTimeout(() => {
+      document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 30);
+  };
+
   return (
     <div>
       <div className="page-header">
         <div>
-          <h2 style={{ fontSize: 20, fontWeight: 700 }}>Connect Banks, Non-Plaid Accounts & Shopping</h2>
+          <h2 style={{ fontSize: 20, fontWeight: 700 }}>Connect Accounts &amp; Auto-Sync</h2>
           <p className="page-subtitle">
-            Connect via SimpleFIN Bridge, Plaid, manual/offline accounts + CSV/OFX statements, or
-            shopping order histories (Amazon, Target, Costco, Walmart, Home Depot).
+            Every way to connect your banks, cards, cash &amp; shopping — choose $0 free live bank
+            login (Teller), automatic phone tap/alert capture, smart paste, CSV/OFX, SimpleFIN, or Plaid.
           </p>
         </div>
         <div className="toolbar">
@@ -436,6 +542,132 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
       {notice && <div className="alert-banner alert-success">{notice}</div>}
       {error && <div className="alert-banner alert-error">{error}</div>}
 
+      {/* All Ways to Connect — Simple Visual Picker for Every User */}
+      <div className="card" style={{ marginBottom: 16, borderColor: 'rgba(99, 102, 241, 0.35)' }}>
+        <div className="card-header" style={{ marginBottom: 10 }}>
+          <div>
+            <div className="card-title">
+              <Sparkles size={16} color="#818cf8" /> All 7 Ways to Connect Your Accounts — Pick What&apos;s Easiest for You
+            </div>
+            <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 3 }}>
+              Tap any option below to jump straight to it. You can mix and match as many methods as you like.
+            </p>
+          </div>
+          <span className="pill pill-credit">5 Options Are $0/mo Free</span>
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(235px, 1fr))',
+            gap: 10,
+          }}
+        >
+          {[
+            {
+              title: '1. Teller Connect (Live Bank Login)',
+              cost: '$0/mo Free',
+              costClass: 'pill-credit',
+              badge: 'Stays Connected · Auto-Refreshes',
+              desc: 'Sign into Chase, Citi, BofA, Capital One, Amex & Wells Fargo once (up to 100 live U.S. banks free). Auto-refreshes on reopen.',
+              cta: 'Set Up Teller ($0) →',
+              onClick: () => jumpToSection('sec-teller'),
+            },
+            {
+              title: '2. iPhone Apple Pay Auto-Log',
+              cost: '$0/mo Forever',
+              costClass: 'pill-credit',
+              badge: 'Auto Every Tap · Zero Server',
+              desc: 'Built-in iPhone Shortcuts logs every Apple Pay tap automatically across all your cards with zero monthly fee.',
+              cta: 'Set Up iPhone Auto-Log →',
+              onClick: () => jumpToSection('sec-free-capture', 'iphone'),
+            },
+            {
+              title: '3. Android Share & Alert Auto-Log',
+              cost: '$0/mo Forever',
+              costClass: 'pill-credit',
+              badge: 'Auto on Bank Alerts / Share',
+              desc: 'Share any bank SMS/email directly to Liquid Money, or auto-capture Google Wallet & bank push alerts via Samsung Routines / MacroDroid.',
+              cta: 'Set Up Android Auto-Log →',
+              onClick: () => jumpToSection('sec-free-capture', 'android'),
+            },
+            {
+              title: '4. Smart Paste Bank Alerts',
+              cost: '$0/mo Forever',
+              costClass: 'pill-credit',
+              badge: 'Instant · Zero Setup',
+              desc: 'Copy-paste any bank text alert, email receipt, or activity lines — auto-detects merchant, amount, date & card.',
+              cta: 'Open Smart Paste →',
+              onClick: () => jumpToSection('sec-free-capture', 'paste'),
+            },
+            {
+              title: '5. Bank Statements (CSV / OFX)',
+              cost: '$0/mo Forever',
+              costClass: 'pill-credit',
+              badge: '100% of Banks & PayPal/Venmo',
+              desc: 'Works offline with every U.S. bank, credit union, Apple Card, PayPal, Venmo, Cash App, Affirm & Amazon/Target receipts.',
+              cta: 'Import CSV / OFX →',
+              onClick: () => jumpToSection('sec-csv'),
+            },
+            {
+              title: '6. SimpleFIN Bridge (16,000+ Banks)',
+              cost: '$1.50/mo Optional',
+              costClass: 'pill-fuzzy',
+              badge: '1-Token Setup · Auto-Refreshes',
+              desc: 'Simplest setup for 16,000+ U.S./Canadian banks & brokerages via MX — paste one token and it stays synced forever.',
+              cta: 'Connect SimpleFIN →',
+              onClick: () => jumpToSection('sec-simplefin'),
+            },
+            {
+              title: '7. Plaid Link & Manual / Cash Tips',
+              cost: 'Plaid / $0 Cash',
+              costClass: 'pill-fuzzy',
+              badge: 'Official OAuth + Cash/Assets',
+              desc: 'Use official Plaid Link (with real APRs & credit limits) or add Cash on Hand, Cash Tips, mortgages, crypto & BNPL directly.',
+              cta: 'Plaid or Add Account →',
+              onClick: () => jumpToSection('sec-manual'),
+            },
+          ].map((opt) => (
+            <button
+              key={opt.title}
+              type="button"
+              onClick={opt.onClick}
+              style={{
+                textAlign: 'left',
+                padding: 12,
+                borderRadius: 11,
+                background: 'var(--bg-subtle)',
+                border: '1px solid var(--border)',
+                color: 'inherit',
+                cursor: 'pointer',
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+                gap: 6,
+              }}
+            >
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
+                  <strong style={{ fontSize: 13 }}>{opt.title}</strong>
+                  <span className={`pill ${opt.costClass}`} style={{ fontSize: 10.5 }}>
+                    {opt.cost}
+                  </span>
+                </div>
+                <div style={{ fontSize: 11, color: '#38bdf8', fontWeight: 600, marginBottom: 5 }}>
+                  {opt.badge}
+                </div>
+                <p style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.45, margin: 0 }}>
+                  {opt.desc}
+                </p>
+              </div>
+              <div style={{ fontSize: 12, fontWeight: 600, color: '#818cf8', marginTop: 4 }}>
+                {opt.cta}
+              </div>
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* Tap-to-Auto-Connect Popular Banks & Services (Persistent Login + Auto-Refresh on Reopen) */}
       <div className="card" style={{ marginBottom: 16, borderColor: 'rgba(16, 185, 129, 0.35)' }}>
         <div className="card-header" style={{ flexWrap: 'wrap', gap: 10 }}>
@@ -449,7 +681,10 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
             </p>
           </div>
           {status &&
-            status.plaid.connections.length + status.simplefin.connections.length > 0 && (
+            (status.teller?.connections.length || 0) +
+              status.plaid.connections.length +
+              status.simplefin.connections.length >
+              0 && (
               <button
                 type="button"
                 className="btn btn-emerald btn-sm"
@@ -457,7 +692,10 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
                 onClick={handleAutoSyncAll}
               >
                 <RefreshCw size={13} /> Refresh All Connected Banks (
-                {status.plaid.connections.length + status.simplefin.connections.length})
+                {(status.teller?.connections.length || 0) +
+                  status.plaid.connections.length +
+                  status.simplefin.connections.length}
+                )
               </button>
             )}
         </div>
@@ -516,6 +754,26 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
               connection stays active and refreshes automatically every time you reopen Liquid Money:
             </p>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {status?.teller?.configured ? (
+                <button
+                  type="button"
+                  className="btn btn-emerald btn-sm"
+                  disabled={busy}
+                  onClick={launchTellerConnect}
+                >
+                  <Link2 size={13} /> Sign in to {selectedBank.name} Free via Teller ($0/mo)
+                </button>
+              ) : (
+                <a
+                  href="https://teller.io/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-emerald btn-sm"
+                  style={{ textDecoration: 'none' }}
+                >
+                  <Link2 size={13} /> Connect {selectedBank.name} Free via Teller ($0/mo · 100 Live Banks) <ExternalLink size={12} />
+                </a>
+              )}
               {status?.plaid.configured && (
                 <button
                   type="button"
@@ -530,10 +788,10 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
                 href="https://beta-bridge.simplefin.org/"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="btn btn-emerald btn-sm"
+                className="btn btn-sm"
                 style={{ textDecoration: 'none' }}
               >
-                <Link2 size={13} /> Auto-Connect {selectedBank.name} via SimpleFIN (1-Time Setup) <ExternalLink size={12} />
+                SimpleFIN Bridge <ExternalLink size={12} />
               </a>
               <a
                 href={selectedBank.portalUrl}
@@ -545,10 +803,11 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
                 Or Open {selectedBank.name} for CSV/OFX <ExternalLink size={12} />
               </a>
             </div>
-            {!status?.plaid.configured && (
+            {!status?.teller?.configured && !status?.plaid.configured && (
               <div style={{ fontSize: 11.5, color: 'var(--text-dim)', marginTop: 8 }}>
-                Tip: After linking {selectedBank.name} in SimpleFIN, paste your one-time Setup Token into
-                the <strong>SimpleFIN Bridge</strong> box below — it stays connected and refreshes automatically on every reopen!
+                Tip: Enter your free Teller Application ID in the <strong>Teller Connect ($0 Free)</strong>{' '}
+                card below to sign into {selectedBank.name} right inside Liquid Money for $0/mo — it stays
+                connected permanently and refreshes automatically every time you reopen the app!
               </div>
             )}
           </div>
@@ -556,7 +815,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
       </div>
 
       {/* 100% Free Forever ($0/mo) Phone Auto-Capture (iPhone + Android) & Smart Bank Alert Paste */}
-      <div className="card" style={{ marginBottom: 16, borderColor: 'rgba(56, 189, 248, 0.35)' }}>
+      <div id="sec-free-capture" className="card" style={{ marginBottom: 16, borderColor: 'rgba(56, 189, 248, 0.35)' }}>
         <div className="card-header" style={{ flexWrap: 'wrap', gap: 10 }}>
           <div>
             <div className="card-title">
@@ -732,8 +991,9 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
           </div>
           <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 10, lineHeight: 1.5 }}>
             Because Liquid Money runs 100% privately on your phone with no company server,{' '}
-            <strong>CSV/OFX Bank Statement Imports</strong> &amp; <strong>Manual/Cash Entries</strong>{' '}
-            work right away offline. To enable <strong>1-click Live Bank Logins (SimpleFIN &amp; Plaid)</strong>{' '}
+            <strong>CSV/OFX Bank Statement Imports</strong>, <strong>iPhone/Android Auto-Capture</strong>, &amp;{' '}
+            <strong>Manual/Cash Entries</strong> work right away offline. To enable{' '}
+            <strong>1-click Live Bank Logins (Teller $0 Free, SimpleFIN &amp; Plaid)</strong>{' '}
             directly from your phone, paste your free stateless Cloudflare Worker Relay URL below
             (takes 1 minute, $0/mo, stores zero data — see <code>cloudflare-worker/README.md</code>):
           </p>
@@ -753,8 +1013,128 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
       )}
 
       <div className="dashboard-grid">
+        {/* 0. Teller Connect ($0/mo FREE — Up to 100 LIVE U.S. Bank Connections!) */}
+        <div id="sec-teller" className="card card-expanded-span" style={{ borderColor: 'rgba(16, 185, 129, 0.45)' }}>
+          <div className="card-header">
+            <div className="card-title">
+              <Link2 size={16} color="#10b981" /> Teller Connect — Free Live U.S. Bank Logins
+              <span className="pill pill-credit">$0/mo · Up to 100 Live Banks</span>
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              {status?.teller?.configured && (
+                <button
+                  type="button"
+                  className="btn btn-emerald btn-sm"
+                  disabled={busy}
+                  onClick={launchTellerConnect}
+                >
+                  <Link2 size={13} /> Connect Bank via Teller
+                </button>
+              )}
+              {status?.teller && status.teller.connections.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={busy}
+                  onClick={handleTellerSync}
+                >
+                  <RefreshCw size={13} /> Sync Teller ({status.teller.connections.length})
+                </button>
+              )}
+            </div>
+          </div>
+          <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 12, lineHeight: 1.5 }}>
+            <strong>Best $0/month option for permanent live bank feeds:</strong> Teller&apos;s free
+            Developer tier supports up to <strong>100 real live U.S. bank connections</strong>{' '}
+            (Chase, Bank of America, Citi, Capital One, Amex, Wells Fargo, etc.) with no monthly
+            fee. Sign in once through Teller Connect and Liquid Money automatically refreshes on every reopen.
+          </p>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+            <a
+              href="https://teller.io/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-sm"
+              style={{ textDecoration: 'none' }}
+            >
+              Get Free Teller App ID ($0) <ExternalLink size={12} />
+            </a>
+            {status?.teller?.configured && (
+              <span className="pill pill-credit">
+                <CheckCircle2 size={11} /> Configured ({status.teller.env})
+              </span>
+            )}
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10, alignItems: 'end' }}>
+            <div className="field">
+              <label>Teller Application ID</label>
+              <input
+                className="input mono"
+                placeholder="app_xxxxxxxxxxxxxx"
+                value={tellerAppId}
+                onChange={(e) => setTellerAppId(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label>Environment</label>
+              <select
+                className="select"
+                value={tellerEnv}
+                onChange={(e) => setTellerEnv(e.target.value as 'development' | 'sandbox' | 'production')}
+              >
+                <option value="development">Development ($0 Free — 100 Live Real Banks)</option>
+                <option value="sandbox">Sandbox ($0 Free — Instant Test Banks)</option>
+                <option value="production">Production</option>
+              </select>
+            </div>
+            {!status?.staticPwaMode && tellerEnv !== 'sandbox' && (
+              <>
+                <div className="field">
+                  <label>Client Cert (certificate.pem)</label>
+                  <input
+                    className="input mono"
+                    placeholder="Paste -----BEGIN CERTIFICATE-----..."
+                    value={tellerCertPem}
+                    onChange={(e) => setTellerCertPem(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label>Private Key (private_key.pem)</label>
+                  <input
+                    type="password"
+                    className="input mono"
+                    placeholder="Paste -----BEGIN PRIVATE KEY-----..."
+                    value={tellerKeyPem}
+                    onChange={(e) => setTellerKeyPem(e.target.value)}
+                  />
+                </div>
+              </>
+            )}
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={busy || !tellerAppId.trim()}
+              onClick={saveTeller}
+            >
+              Save Teller Setup
+            </button>
+          </div>
+
+          {status?.teller && status.teller.connections.length > 0 && (
+            <div style={{ marginTop: 12, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {status.teller.connections.map((c) => (
+                <span key={c.id} className="pill pill-credit">
+                  <CheckCircle2 size={11} /> {c.label} · Auto-Sync ON
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
         {/* 1. SimpleFIN Bridge (Non-Plaid live bank sync!) */}
-        <div className="card">
+        <div id="sec-simplefin" className="card">
           <div className="card-header">
             <div className="card-title">
               <Link2 size={16} color="#10b981" /> SimpleFIN Bridge (No Plaid Needed)
@@ -836,7 +1216,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
         </div>
 
         {/* 2. Plaid (12,000+ Institutions) with direct links to obtain Client ID & Secret */}
-        <div className="card">
+        <div id="sec-plaid" className="card">
           <div className="card-header">
             <div className="card-title">
               <Link2 size={16} color="#6366f1" /> Plaid (12,000+ Institutions)
@@ -941,7 +1321,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
         </div>
 
         {/* 3. Add ANY Manual / Non-Plaid Financial, P2P Cash, or BNPL Service */}
-        <div className="card">
+        <div id="sec-manual" className="card">
           <div className="card-header">
             <div className="card-title">
               <Plus size={16} color="#06b6d4" /> Add Any Finance, Cash, or BNPL Service
@@ -1091,7 +1471,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
           <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 12 }}>
             For maximum security (you never hand over your Amazon or Target password), export your
             order history using the official links below and drop it into{' '}
-            <strong>Receipts</strong> — VaultLedger automatically fuzzy-matches every charge
+            <strong>Receipts</strong> — Liquid Money automatically fuzzy-matches every charge
             (including split shipments) to exact products bought:
           </p>
 
@@ -1164,7 +1544,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
         </div>
 
         {/* 5. Universal CSV / OFX / QFX Statement Importer */}
-        <div className="card card-expanded-span">
+        <div id="sec-csv" className="card card-expanded-span">
           <div className="card-header">
             <div className="card-title">
               <Upload size={16} color="#f59e0b" /> Universal CSV / OFX / QFX Statement Importer
@@ -1294,7 +1674,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
             </h3>
             <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 16 }}>
               Choose how cleanly you want to reset your vault. In both options, your{' '}
-              <strong>master passphrase, passkeys, and saved Plaid/SimpleFIN API keys remain safely intact</strong>.
+              <strong>master passphrase, passkeys, and saved Teller/Plaid/SimpleFIN API keys remain safely intact</strong>.
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <button

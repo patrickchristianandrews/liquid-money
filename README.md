@@ -49,6 +49,22 @@ Most popular budgeting apps store your bank credentials, balances, and every sin
 
 ---
 
+## 🏦 All 7 Ways to Connect Your Accounts (Choose What's Easiest!)
+
+Liquid Money gives you **every practical option** — including **5 completely free (`$0/mo`) ways** — so you never have to pay a monthly bank-sync fee unless you want to. Once connected, live bank logins **stay connected and automatically refresh** every time you reopen the app.
+
+| Method | Cost | How Automatic? | Best For |
+| --- | --- | --- | --- |
+| **1. Teller Connect (Live Bank Login)** | **\$0/mo Free** *(up to 100 live U.S. banks)* | **Stays Connected · Auto-Refreshes on Reopen** | Logging into Chase, Citi, BofA, Capital One, Amex, Wells Fargo & more directly for \$0/mo. Uses your free Teller App ID (+ optional free Cloudflare Worker relay on phones; see [`cloudflare-worker/README.md`](cloudflare-worker/README.md)). |
+| **2. iPhone Apple Pay Auto-Log** | **\$0/mo Forever** | **Automatic on Every Tap** | Zero-server automatic logging via iPhone's built-in **Shortcuts → Apple Pay Transaction** automation across every card in Apple Wallet. |
+| **3. Android Share & Alert Auto-Log** | **\$0/mo Forever** | **Automatic on Bank Alerts / 1-Tap Share** | Built-in **Share → Liquid Money** for any bank SMS/email, OR fully automatic capture of Google Wallet / Chase / Citi / Amex push notifications via **Samsung Routines** or free **MacroDroid**. |
+| **4. Smart Paste Bank Alerts** | **\$0/mo Forever** | **1-Tap Copy-Paste** | Pasting any bank SMS/email alert or copied activity lines — auto-matches the card, merchant, amount, category & skips duplicates. |
+| **5. Universal CSV / OFX / QFX + Receipts** | **\$0/mo Forever** | **Works Offline With 100% of Banks** | Any U.S. bank, credit union, Apple Card, PayPal, Venmo, Cash App, Affirm, plus itemized **Amazon, Target, Costco, Walmart & Home Depot** receipts. |
+| **6. SimpleFIN Bridge** | **\$1.50/mo** *(optional)* | **Stays Connected · Auto-Refreshes on Reopen** | Easiest 1-token setup covering **16,000+ U.S. & Canadian banks and brokerages** via MX. |
+| **7. Plaid Link & Manual / Cash Tips** | **Plaid / \$0 Cash** | **Official OAuth + Instant Cash Logging** | Real credit limits & APRs via Plaid, or tracking **Cash on Hand**, **Server Cash Tips**, mortgages, crypto, gift cards & misc assets. |
+
+---
+
 ## ✨ What You Can Do With Liquid Money
 
 ### 💵 Everyday Money, Cash Tips & Any External Account

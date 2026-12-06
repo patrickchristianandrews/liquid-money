@@ -61,6 +61,12 @@ import {
   syncAllPlaidItems,
 } from '../connectors/plaid.js';
 import { claimSimpleFinToken, syncAllSimpleFin } from '../connectors/simplefin.js';
+import {
+  getTellerConfig,
+  saveTellerConfig,
+  saveTellerEnrollmentAndSync,
+  syncAllTellerItems,
+} from '../connectors/teller.js';
 import { importSmartBankText, importStatementTransactions } from '../connectors/statement.js';
 
 export const apiRouter = Router();
@@ -2152,13 +2158,24 @@ apiRouter.delete('/amazon/match/:transactionId', (req, res) => {
 apiRouter.get('/connectors/status', (_req, res) => {
   const db = getDb();
   const plaidCfg = getPlaidConfig();
+  const tellerCfg = getTellerConfig();
   const plaidItems = db
     .prepare("SELECT id, label, updated_at FROM vault_secrets WHERE provider = 'plaid_item'")
     .all();
   const simpleFinItems = db
     .prepare("SELECT id, label, updated_at FROM vault_secrets WHERE provider = 'simplefin'")
     .all();
+  const tellerItems = db
+    .prepare("SELECT id, label, updated_at FROM vault_secrets WHERE provider = 'teller_item'")
+    .all();
   res.json({
+    teller: {
+      configured: Boolean(tellerCfg),
+      applicationId: tellerCfg?.applicationId || null,
+      env: tellerCfg?.environment || 'development',
+      hasCert: Boolean(tellerCfg?.certPem && tellerCfg?.keyPem),
+      connections: tellerItems,
+    },
     plaid: {
       configured: Boolean(plaidCfg),
       env: plaidCfg?.env || 'sandbox',
@@ -2169,6 +2186,53 @@ apiRouter.get('/connectors/status', (_req, res) => {
       connections: simpleFinItems,
     },
   });
+});
+
+apiRouter.post('/connectors/teller/config', (req, res) => {
+  try {
+    const b = req.body as {
+      applicationId?: string;
+      environment?: 'sandbox' | 'development' | 'production';
+      certPem?: string;
+      keyPem?: string;
+    };
+    if (!b.applicationId) {
+      res.status(400).json({ error: 'Teller Application ID is required.' });
+      return;
+    }
+    saveTellerConfig({
+      applicationId: b.applicationId,
+      environment:
+        b.environment === 'production' || b.environment === 'sandbox' ? b.environment : 'development',
+      certPem: b.certPem,
+      keyPem: b.keyPem,
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+apiRouter.post('/connectors/teller/enroll', async (req, res) => {
+  try {
+    const b = req.body as { accessToken?: string; enrollmentId?: string; institutionName?: string };
+    const result = await saveTellerEnrollmentAndSync({
+      accessToken: b.accessToken || '',
+      enrollmentId: b.enrollmentId,
+      institutionName: b.institutionName,
+    });
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+apiRouter.post('/connectors/teller/sync', async (_req, res) => {
+  try {
+    res.json({ ok: true, ...(await syncAllTellerItems()) });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
 });
 
 apiRouter.post('/connectors/plaid/config', (req, res) => {
@@ -2252,15 +2316,25 @@ apiRouter.post('/connectors/simplefin/sync', async (_req, res) => {
 
 apiRouter.post('/connectors/auto-sync', async (_req, res) => {
   const db = getDb();
+  const tellerCount = (db.prepare("SELECT COUNT(*) as c FROM vault_secrets WHERE provider = 'teller_item'").get() as { c: number }).c;
   const plaidCount = (db.prepare("SELECT COUNT(*) as c FROM vault_secrets WHERE provider = 'plaid_item'").get() as { c: number }).c;
   const sfinCount = (db.prepare("SELECT COUNT(*) as c FROM vault_secrets WHERE provider = 'simplefin'").get() as { c: number }).c;
-  if (plaidCount === 0 && sfinCount === 0) {
+  if (tellerCount === 0 && plaidCount === 0 && sfinCount === 0) {
     res.json({ ok: true, connectedCount: 0, accounts: 0, transactions: 0 });
     return;
   }
   let accounts = 0;
   let transactions = 0;
   const errors: string[] = [];
+  if (tellerCount > 0) {
+    try {
+      const t = await syncAllTellerItems();
+      accounts += t.accounts;
+      transactions += t.transactions;
+    } catch (err) {
+      errors.push((err as Error).message);
+    }
+  }
   if (plaidCount > 0) {
     try {
       const p = await syncAllPlaidItems();
@@ -2283,7 +2357,7 @@ apiRouter.post('/connectors/auto-sync', async (_req, res) => {
   setMeta('last_auto_sync', now);
   res.json({
     ok: true,
-    connectedCount: plaidCount + sfinCount,
+    connectedCount: tellerCount + plaidCount + sfinCount,
     accounts,
     transactions,
     lastAutoSync: now,

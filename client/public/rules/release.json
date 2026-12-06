@@ -1,11 +1,11 @@
 {
-  "appVersion": "1.3.0",
+  "appVersion": "1.4.0",
   "rulesVersion": "2026.1",
   "releasedAt": "2026-12-05",
   "highlights": [
-    "100% Free ($0/mo) Phone Auto-Capture: iPhone Apple Pay Shortcuts, Android Notification / Google Wallet Auto-Log & native Android Share-to-Liquid-Money",
-    "Smart Bank-Alert & Copy-Paste Parser: paste any Chase, Citi, Amex, BofA, Venmo, or PayPal SMS/email/activity to auto-import & match cards",
-    "Primary Tap-to-Auto-Connect Bank Grid + Persistent Auto-Refresh on App Reopen",
+    "Teller Connect ($0/mo Free — up to 100 LIVE U.S. Bank Connections!) integrated in both Phone PWA and Local Server with automatic refresh on reopen",
+    "Free Stateless Cloudflare Worker Relay updated with native Teller mTLS certificate support",
+    "100% Free iPhone Apple Pay & Android Notification/Share Auto-Capture + Smart Bank Alert Parser",
     "50-State + DC Tax & Cash Tips Estimator, Upcoming Bills Due Reminders, and Full Transaction Editor"
   ]
 }
