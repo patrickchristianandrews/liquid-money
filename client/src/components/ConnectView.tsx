@@ -17,6 +17,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { api } from '../api';
+import { parseBankStatementPdf } from '../local/pdfStatementParser';
 import type { Account } from '../types';
 
 declare global {
@@ -109,10 +110,10 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
       invertSign: true,
     },
     {
-      name: 'Apple Card',
+      name: 'Apple Wallet / Card',
       portalUrl: 'https://card.apple.com/',
-      buttonLabel: 'Open Apple Card Portal (or use iPhone Wallet)',
-      steps: 'On iPhone: Wallet app → Apple Card → Card Balance → scroll to any past month → Export Transactions → CSV. On web: sign in at card.apple.com → Statements → Download CSV.',
+      buttonLabel: 'Open Apple Card Web Portal',
+      steps: 'Apple Wallet has no single "Export All Cards" button: for Chase, Citi, BofA, Amex, or debit cards stored in Apple Wallet, tap that bank tile right here to download its full CSV (includes Apple Pay + physical swipes + online orders). If you also have an Apple Card or Apple Cash: open iPhone Wallet → Apple Card/Cash → Card Balance → pick a month → Export Transactions → CSV (or download at card.apple.com).',
       color: '#94a3b8',
       invertSign: false,
     },
@@ -329,12 +330,60 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
     }
   };
 
-  const handleStatementFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    if (!f) return;
-    const reader = new FileReader();
-    reader.onload = () => setStmtContent(String(reader.result || ''));
-    reader.readAsText(f);
+  const [pdfReading, setPdfReading] = useState(false);
+
+  const handleStatementFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+
+    setError(null);
+    setNotice(null);
+    setPdfReading(true);
+
+    try {
+      const chunks: string[] = [];
+      let pdfTxTotal = 0;
+      let pdfCount = 0;
+      let textCount = 0;
+
+      for (const f of files) {
+        const isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+        if (isPdf) {
+          pdfCount++;
+          const parsed = await parseBankStatementPdf(f);
+          if (parsed.transactions.length === 0) {
+            throw new Error(
+              `Could not find transaction rows in "${f.name}" (it may be a scanned image PDF). Try downloading a text PDF or CSV from your bank.`
+            );
+          }
+          pdfTxTotal += parsed.transactions.length;
+          // Keep header only on first CSV chunk
+          const lines = parsed.csv.split('\n');
+          chunks.push(chunks.length === 0 ? parsed.csv : lines.slice(1).join('\n'));
+        } else {
+          textCount++;
+          const txt = await f.text();
+          if (txt.trim()) chunks.push(txt.trim());
+        }
+      }
+
+      setStmtContent(chunks.join('\n'));
+      if (pdfCount > 0) {
+        // Our PDF parser always outputs negative=purchase, positive=credit/payment
+        setInvertSign(true);
+        setNotice(
+          `Read ${pdfCount} PDF statement(s) privately on your device and extracted ${pdfTxTotal} transaction(s)! Review below and tap "Import Transactions".`
+        );
+      } else if (textCount > 0) {
+        setNotice(`Loaded ${textCount} bank statement file(s). Tap "Import Transactions" below!`);
+      }
+    } catch (err) {
+      setError((err as Error).message || 'Failed to read bank statement file.');
+    } finally {
+      setPdfReading(false);
+      // Reset input so re-selecting the same file works cleanly
+      e.target.value = '';
+    }
   };
 
   const handleStatementImport = () =>
@@ -609,10 +658,10 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
             <span className="pill pill-credit">$0 · Any Bank</span>
           </div>
           <div style={{ fontWeight: 700, fontSize: 14.5, marginBottom: 4 }}>
-            2. Import Past Transactions
+            2. Import Past Transactions (PDF / CSV)
           </div>
           <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0, lineHeight: 1.45 }}>
-            Bring in past months/years from Chase, Citi, BofA, Amex, Apple Card, Venmo, or any bank (CSV/OFX).
+            Upload monthly PDF statements or CSV/OFX files from Chase, Citi, BofA, Amex, Apple Card, Venmo, or any bank.
           </p>
         </button>
 
@@ -746,12 +795,12 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
                   </button>
                 </div>
                 <p style={{ color: 'var(--text-muted)', marginBottom: 10 }}>
-                  Every time you tap Apple Pay with any Chase, Citi, Amex, BofA, or debit card, your
-                  iPhone will log the new purchase into Liquid Money automatically:
+                  Automatically logs every new Apple Pay purchase across <strong>ALL cards in your Apple Wallet</strong>{' '}
+                  (Chase, Citi, Amex, BofA, Capital One, Apple Card &amp; debit cards):
                 </p>
                 <ol style={{ paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 12 }}>
                   <li>Open Apple&apos;s built-in <strong>Shortcuts</strong> app → tap <strong>Automation</strong> → <strong>+</strong>.</li>
-                  <li>Tap <strong>Transaction</strong> (Apple Pay) → pick your cards → choose <strong>Run Immediately</strong>.</li>
+                  <li>Tap <strong>Transaction</strong> (Apple Pay) → select <strong>every card in your Apple Wallet</strong> → choose <strong>Run Immediately</strong>.</li>
                   <li>Add <strong>Open URLs</strong> and paste the link below (replace the bracketed words with Shortcuts&apos; <em>Amount</em>, <em>Merchant</em>, and <em>Card</em> buttons):</li>
                 </ol>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>
@@ -768,16 +817,19 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
                 </div>
                 <div style={{ padding: 12, borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
-                    <strong style={{ fontSize: 13 }}>Want Your Past Transactions Too? (4 Quick Steps)</strong>
+                    <strong style={{ fontSize: 13 }}>How to Import Past Transactions for ALL Cards in Your Apple Wallet</strong>
                     <button type="button" className="btn btn-emerald btn-sm" onClick={() => setActiveMode('upload')}>
                       Go to Import Past Transactions →
                     </button>
                   </div>
+                  <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 0, marginBottom: 6 }}>
+                    Apple Wallet itself has <strong>no single &ldquo;Export All Cards&rdquo; button</strong> — for non-Apple cards,
+                    Apple only previews recent taps while your bank holds the full history (Apple Pay taps + physical swipes + online orders).
+                  </p>
                   <ol style={{ paddingLeft: 18, fontSize: 12.5, color: 'var(--text-muted)', margin: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
-                    <li><strong>For Apple Card:</strong> Open iPhone <strong>Wallet</strong> → <strong>Apple Card</strong> → <strong>Card Balance</strong> → pick a past month → <strong>Export Transactions → CSV</strong>.</li>
-                    <li><strong>For Chase, Citi, BofA, Amex, etc.:</strong> Sign in on your bank&apos;s website → open your card/checking → tap <strong>Download / Export CSV (or OFX)</strong> and pick your date range.</li>
-                    <li>Open <strong>Tab 2 (Import Past Transactions)</strong> above and choose your account.</li>
-                    <li>Upload the downloaded file — Liquid Money automatically cleans merchant names, categorizes everything, and skips duplicates!</li>
+                    <li><strong>For every bank, credit &amp; debit card in your Apple Wallet (Chase, Citi, BofA, Capital One, Amex, Wells Fargo, Discover, etc.):</strong> Tap <strong>Go to Import Past Transactions</strong>, pick each card&apos;s bank for the direct download link, and export its CSV/OFX file.</li>
+                    <li><strong>If you also have an Apple Card or Apple Cash in Wallet:</strong> Open iPhone <strong>Wallet</strong> → tap the card → <strong>Card Balance</strong> → pick a past month → <strong>Export Transactions → CSV</strong>.</li>
+                    <li>In <strong>Tab 2 (Import Past Transactions)</strong>, select the matching account for each card, choose its downloaded file, and tap <strong>Import Transactions</strong> — store names are cleaned, categorized, and duplicates skipped automatically!</li>
                   </ol>
                 </div>
               </div>
@@ -868,12 +920,14 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
         <div className="card" style={{ marginBottom: 16, borderColor: 'rgba(16, 185, 129, 0.35)' }}>
           <div className="card-header">
             <div className="card-title">
-              <Upload size={16} color="#10b981" /> Import Past Transactions From Any Bank (CSV / OFX / QFX)
+              <Upload size={16} color="#10b981" /> Import Past Transactions (PDF Statements, CSV, OFX &amp; QFX)
+              <span className="pill pill-credit">PDF Supported · Multi-File</span>
             </div>
           </div>
           <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 10 }}>
-            <strong>Step 1: Tap your bank, card, or wallet below</strong> for the direct link and exact
-            clicks to download your past CSV/OFX file (we also auto-set the right +/- format for that bank!):
+            <strong>Works with monthly PDF statements straight from your bank app!</strong> Tap your bank,
+            card, or wallet below for the direct link and clicks, or upload one or multiple <strong>.pdf / .csv / .ofx</strong>{' '}
+            statements right below (100% private on your device):
           </p>
 
           <div
@@ -961,8 +1015,19 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
             </div>
 
             <div className="field">
-              <label>Choose Bank File (.csv / .ofx / .qfx)</label>
-              <input type="file" accept=".csv,.ofx,.qfx,.txt" onChange={handleStatementFile} />
+              <label>Choose Bank Files (.pdf / .csv / .ofx / .qfx — multiple allowed!)</label>
+              <input
+                type="file"
+                accept=".pdf,.csv,.ofx,.qfx,.txt,application/pdf"
+                multiple
+                disabled={pdfReading}
+                onChange={handleStatementFile}
+              />
+              {pdfReading && (
+                <div style={{ fontSize: 12, color: '#38bdf8', marginTop: 4 }}>
+                  Reading PDF statement(s) privately on your device...
+                </div>
+              )}
             </div>
 
             <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12.5, marginTop: 18 }}>
@@ -977,8 +1042,8 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
 
           <textarea
             className="textarea"
-            rows={3}
-            placeholder="Or paste CSV rows here (Date, Description, Amount)..."
+            rows={4}
+            placeholder="Upload PDF/CSV/OFX files above (extracted rows appear here to preview), or paste CSV rows directly..."
             value={stmtContent}
             onChange={(e) => setStmtContent(e.target.value)}
           />
@@ -987,10 +1052,10 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
             <button
               type="button"
               className="btn btn-emerald"
-              disabled={busy || !stmtContent.trim() || !stmtAccountId}
+              disabled={busy || pdfReading || !stmtContent.trim() || !stmtAccountId}
               onClick={handleStatementImport}
             >
-              <Upload size={14} /> Import Transactions
+              <Upload size={14} /> {busy ? 'Importing...' : 'Import Transactions'}
             </button>
           </div>
         </div>

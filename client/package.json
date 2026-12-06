@@ -12,6 +12,7 @@
   "dependencies": {
     "@types/sql.js": "^1.16.1",
     "lucide-react": "^0.511.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "sql.js": "^1.17.0",

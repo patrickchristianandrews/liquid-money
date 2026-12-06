@@ -26,7 +26,7 @@ app.use(
         fontSrc: ["'self'", 'https://fonts.gstatic.com'],
         imgSrc: ["'self'", 'data:', 'https://*.plaid.com'],
         manifestSrc: ["'self'"],
-        workerSrc: ["'self'"],
+        workerSrc: ["'self'", 'blob:'],
       },
     },
     crossOriginEmbedderPolicy: false,
