@@ -45,6 +45,49 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
+class ViewErrorBoundary extends React.Component<
+  { resetKey: string; children: React.ReactNode },
+  { error: Error | null }
+> {
+  constructor(props: { resetKey: string; children: React.ReactNode }) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidUpdate(prevProps: { resetKey: string }) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.error) {
+      this.setState({ error: null });
+    }
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="card" style={{ borderColor: 'rgba(244, 63, 94, 0.4)', margin: '12px 0' }}>
+          <h3 style={{ fontSize: 16, fontWeight: 700, color: '#fda4af', marginBottom: 6 }}>
+            This section hit an unexpected hiccup
+          </h3>
+          <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 12 }}>
+            {this.state.error.message || 'Please tap Retry below. Your encrypted vault data is completely safe.'}
+          </p>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => this.setState({ error: null })}
+          >
+            Retry Section
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [pillar, setPillar] = useState<Pillar>('overview');
@@ -247,13 +290,26 @@ export default function App() {
             )}
           </div>
         </div>
-        <button
-          type="button"
-          className="btn btn-sm"
-          onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-        >
-          {mobileMenuOpen ? <X size={16} /> : <Menu size={16} />} Vault
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <button
+            type="button"
+            className={`btn btn-sm ${pillar === 'vault' && vaultSub === 'connect' ? 'btn-primary' : 'btn-emerald'}`}
+            onClick={() => {
+              setMobileMenuOpen(false);
+              setPillar('vault');
+              setVaultSub('connect');
+            }}
+          >
+            Connect Banks
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+          >
+            {mobileMenuOpen ? <X size={16} /> : <Menu size={16} />} Menu
+          </button>
+        </div>
       </div>
 
       <div className="app-shell">
@@ -318,7 +374,7 @@ export default function App() {
           {!overview ? (
             <div style={{ color: 'var(--text-muted)', padding: 30 }}>Loading vault data...</div>
           ) : (
-            <>
+            <ViewErrorBoundary resetKey={`${pillar}-${txSub}-${budgetSub}-${creditSub}-${vaultSub}`}>
               {/* PILLAR 1: OVERVIEW */}
               {pillar === 'overview' && (
                 <OverviewView
@@ -541,7 +597,7 @@ export default function App() {
                   {vaultSub === 'share' && <ShareInstallView />}
                 </div>
               )}
-            </>
+            </ViewErrorBoundary>
           )}
         </main>
       </div>

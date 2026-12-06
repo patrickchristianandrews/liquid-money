@@ -33,6 +33,8 @@ interface Props {
 }
 
 interface ConnectorStatus {
+  staticPwaMode?: boolean;
+  relayUrl?: string;
   plaid: {
     configured: boolean;
     env: string;
@@ -59,6 +61,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
   // SimpleFIN form
   const [sfinToken, setSfinToken] = useState('');
   const [sfinLabel, setSfinLabel] = useState('My Personal Banks');
+  const [relayUrl, setRelayUrl] = useState('');
 
   // Non-Plaid / Manual Account form right inside Connect Accounts!
   const [manualAcct, setManualAcct] = useState({
@@ -96,7 +99,21 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
   const load = useCallback(async () => {
     const res = await api<ConnectorStatus>('/connectors/status');
     setStatus(res);
+    if (res.relayUrl !== undefined) setRelayUrl(res.relayUrl);
   }, []);
+
+  const saveRelayUrl = () =>
+    runAction(async () => {
+      await api('/connectors/relay', {
+        method: 'PUT',
+        body: JSON.stringify({ relayUrl: relayUrl.trim() }),
+      });
+      setNotice(
+        relayUrl.trim()
+          ? 'Saved Bank-Sync Relay URL — SimpleFIN & Plaid live bank logins are now enabled from your phone!'
+          : 'Cleared Bank-Sync Relay URL.'
+      );
+    });
 
   useEffect(() => {
     load();
@@ -331,6 +348,45 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
 
       {notice && <div className="alert-banner alert-success">{notice}</div>}
       {error && <div className="alert-banner alert-error">{error}</div>}
+
+      {/* Optional Free Stateless Bank-Sync Relay (only shown in 100% Serverless Static PWA mode) */}
+      {status?.staticPwaMode && (
+        <div
+          className="card"
+          style={{
+            marginBottom: 16,
+            borderColor: status.relayUrl ? 'rgba(16, 185, 129, 0.4)' : 'rgba(99, 102, 241, 0.4)',
+          }}
+        >
+          <div className="card-header" style={{ marginBottom: 8 }}>
+            <div className="card-title">
+              <Shield size={16} color="#10b981" /> Live Bank Login Setup (Phone / Serverless PWA)
+            </div>
+            <span className={`pill ${status.relayUrl ? 'pill-credit' : 'pill-fuzzy'}`}>
+              {status.relayUrl ? 'Live Relay Connected' : 'Direct Offline + Optional Relay'}
+            </span>
+          </div>
+          <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 10, lineHeight: 1.5 }}>
+            Because Liquid Money runs 100% privately on your phone with no company server,{' '}
+            <strong>CSV/OFX Bank Statement Imports</strong> &amp; <strong>Manual/Cash Entries</strong>{' '}
+            work right away offline. To enable <strong>1-click Live Bank Logins (SimpleFIN &amp; Plaid)</strong>{' '}
+            directly from your phone, paste your free stateless Cloudflare Worker Relay URL below
+            (takes 1 minute, $0/mo, stores zero data — see <code>cloudflare-worker/README.md</code>):
+          </p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <input
+              className="input"
+              style={{ flex: '1 1 260px' }}
+              placeholder="https://liquid-money-relay.<your-name>.workers.dev"
+              value={relayUrl}
+              onChange={(e) => setRelayUrl(e.target.value)}
+            />
+            <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={saveRelayUrl}>
+              Save Relay URL
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="dashboard-grid">
         {/* 1. SimpleFIN Bridge (Non-Plaid live bank sync!) */}
@@ -756,6 +812,26 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
             into any manual or synced account above.
           </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+            {[
+              { name: 'Chase Login', url: 'https://secure.chase.com/' },
+              { name: 'Bank of America', url: 'https://www.bankofamerica.com/' },
+              { name: 'Capital One', url: 'https://myaccounts.capitalone.com/' },
+              { name: 'American Express', url: 'https://www.americanexpress.com/en-us/account/login' },
+              { name: 'Citi Cards', url: 'https://online.citi.com/' },
+              { name: 'Wells Fargo', url: 'https://connect.secure.wellsfargo.com/' },
+              { name: 'Discover', url: 'https://portal.discover.com/' },
+            ].map((b) => (
+              <a
+                key={b.name}
+                href={b.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-sm"
+                style={{ textDecoration: 'none' }}
+              >
+                {b.name} <ExternalLink size={12} />
+              </a>
+            ))}
             <a
               href="https://www.paypal.com/myaccount/statements/"
               target="_blank"

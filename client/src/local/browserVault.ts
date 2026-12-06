@@ -15,11 +15,21 @@ export interface StoredBrowserVault {
   ivB64: string;
   ciphertextB64: string;
   verifierB64: string;
+  passkeys?: Array<{
+    id: string;
+    label: string;
+    credentialId: string;
+    wrappedKeyIvB64: string;
+    wrappedKeyCtB64: string;
+    deviceTokenHash: string;
+    createdAt: string;
+  }>;
   createdAt: string;
   updatedAt: string;
 }
 
 const PBKDF2_ITERATIONS = 310_000;
+const SESSION_RESUME_KEY = 'lm_active_session_v1';
 
 function toB64(bytes: Uint8Array): string {
   let bin = '';
@@ -93,9 +103,86 @@ async function deriveAesKey(passphrase: string, salt: Uint8Array): Promise<Crypt
     },
     keyMat,
     { name: 'AES-GCM', length: 256 },
-    false,
+    true, // extractable so session resume survives mobile pull-to-refresh & passkey wrapping
     ['encrypt', 'decrypt']
   );
+}
+
+async function importRawAesKey(rawBytes: Uint8Array): Promise<CryptoKey> {
+  return crypto.subtle.importKey('raw', rawBytes as BufferSource, { name: 'AES-GCM', length: 256 }, true, [
+    'encrypt',
+    'decrypt',
+  ]);
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function saveSessionResume(s: ActiveVaultSession): Promise<void> {
+  try {
+    const raw = new Uint8Array(await crypto.subtle.exportKey('raw', s.key));
+    const expiresAt = Date.now() + Math.max(5, s.autoLockMinutes) * 60 * 1000;
+    sessionStorage.setItem(
+      SESSION_RESUME_KEY,
+      JSON.stringify({ username: s.username, keyB64: toB64(raw), expiresAt })
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function clearSessionResume(): void {
+  try {
+    sessionStorage.removeItem(SESSION_RESUME_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export async function tryResumeBrowserSession(): Promise<boolean> {
+  if (getActiveSession()) return true;
+  try {
+    const rawStr = sessionStorage.getItem(SESSION_RESUME_KEY);
+    if (!rawStr) return false;
+    const parsed = JSON.parse(rawStr) as { username: string; keyB64: string; expiresAt: number };
+    if (!parsed.username || !parsed.keyB64 || Date.now() > parsed.expiresAt) {
+      clearSessionResume();
+      return false;
+    }
+    const rec = await idbGetVault(parsed.username);
+    if (!rec) {
+      clearSessionResume();
+      return false;
+    }
+    await preloadBrowserTaxTables();
+    const key = await importRawAesKey(fromB64(parsed.keyB64));
+    const dbBytes = await decryptBytes(key, rec.ivB64, rec.ciphertextB64);
+    const SQL = await getSqlJs();
+    const rawDb = new SQL.Database(dbBytes);
+    const db = new BrowserDatabaseSync(rawDb);
+    initSchema(db);
+    const autoLockRow = db.prepare("SELECT value FROM vault_meta WHERE key = 'auto_lock_minutes'").get() as
+      | { value: string }
+      | undefined;
+
+    activeSession = {
+      username: rec.username,
+      displayName: rec.displayName,
+      salt: fromB64(rec.saltB64),
+      key,
+      db,
+      createdAt: rec.createdAt,
+      lastActivity: Date.now(),
+      autoLockMinutes: Number(autoLockRow?.value || 30),
+    };
+    await saveSessionResume(activeSession);
+    return true;
+  } catch {
+    clearSessionResume();
+    return false;
+  }
 }
 
 async function encryptBytes(key: CryptoKey, plain: Uint8Array): Promise<{ ivB64: string; ciphertextB64: string }> {
@@ -424,6 +511,7 @@ export async function persistActiveVault(force = false): Promise<void> {
   if (!activeSession) return;
   if (!force && !activeSession.db.isDirty()) return;
 
+  const existing = await idbGetVault(activeSession.username);
   const bytes = activeSession.db.exportBytes();
   const { ivB64, ciphertextB64 } = await encryptBytes(activeSession.key, bytes);
   const verifierEnc = await encryptBytes(
@@ -438,14 +526,17 @@ export async function persistActiveVault(force = false): Promise<void> {
     ivB64,
     ciphertextB64,
     verifierB64: JSON.stringify(verifierEnc),
+    passkeys: existing?.passkeys || [],
     createdAt: activeSession.createdAt,
     updatedAt: new Date().toISOString(),
   });
   activeSession.db.markClean();
+  await saveSessionResume(activeSession);
 }
 
 export async function getBrowserAuthStatus() {
   await preloadBrowserTaxTables();
+  await tryResumeBrowserSession();
   const vaults = await idbGetAllVaults();
   const s = getActiveSession();
   const lockoutRemainingSeconds =
@@ -468,7 +559,7 @@ export async function getBrowserAuthStatus() {
     vaults: vaults.map((v) => ({
       username: v.username,
       displayName: v.displayName,
-      hasPasskey: false,
+      hasPasskey: (v.passkeys?.length || 0) > 0,
     })),
     security: {
       cipher: 'AES-256-GCM (WebCrypto On-Device)',
@@ -585,10 +676,116 @@ export async function unlockBrowserVault(username: string, passphrase: string) {
 }
 
 export function lockBrowserVault(): void {
+  clearSessionResume();
   if (activeSession) {
     activeSession.db.close();
     activeSession = null;
   }
+}
+
+export async function registerBrowserPasskey(params: {
+  label: string;
+  credentialId: string;
+  deviceToken: string;
+}): Promise<{ id: string }> {
+  const s = getActiveSession();
+  if (!s) throw new Error('Vault is locked.');
+  const rec = await idbGetVault(s.username);
+  if (!rec) throw new Error('Vault record not found.');
+
+  const rawMaster = new Uint8Array(await crypto.subtle.exportKey('raw', s.key));
+  const wrapKeyBytes = new Uint8Array(
+    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(params.deviceToken))
+  );
+  const wrapKey = await importRawAesKey(wrapKeyBytes);
+  const wrapped = await encryptBytes(wrapKey, rawMaster);
+  const tokenHash = await sha256Hex(params.deviceToken);
+  const id = `pk-${crypto.randomUUID().slice(0, 10)}`;
+  const now = new Date().toISOString();
+
+  const nextPasskeys = [
+    ...(rec.passkeys || []).filter((p) => p.credentialId !== params.credentialId),
+    {
+      id,
+      label: params.label || 'Biometric Passkey',
+      credentialId: params.credentialId,
+      wrappedKeyIvB64: wrapped.ivB64,
+      wrappedKeyCtB64: wrapped.ciphertextB64,
+      deviceTokenHash: tokenHash,
+      createdAt: now,
+    },
+  ];
+  await idbPutVault({ ...rec, passkeys: nextPasskeys, updatedAt: now });
+  s.db
+    .prepare(
+      'INSERT OR REPLACE INTO passkeys (id, label, credential_id, device_token_hash, wrapped_key, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+    )
+    .run(id, params.label || 'Biometric Passkey', params.credentialId, tokenHash, 'idb', now);
+  logAudit('PASSKEY_REGISTERED', `Registered on-device biometric passkey "${params.label}"`);
+  await persistActiveVault(true);
+  return { id };
+}
+
+export async function deleteBrowserPasskey(id: string): Promise<void> {
+  const s = getActiveSession();
+  if (!s) throw new Error('Vault is locked.');
+  const rec = await idbGetVault(s.username);
+  if (rec) {
+    await idbPutVault({
+      ...rec,
+      passkeys: (rec.passkeys || []).filter((p) => p.id !== id),
+      updatedAt: new Date().toISOString(),
+    });
+  }
+  s.db.prepare('DELETE FROM passkeys WHERE id = ?').run(id);
+  await persistActiveVault(true);
+}
+
+export async function unlockBrowserVaultWithPasskey(
+  username: string,
+  credentialId: string,
+  deviceToken: string
+) {
+  const cleanUser = sanitizeUsername(username);
+  const rec = await idbGetVault(cleanUser);
+  if (!rec) throw new Error('Vault not found on this device.');
+  const tokenHash = await sha256Hex(deviceToken);
+  const pk = (rec.passkeys || []).find(
+    (p) => p.credentialId === credentialId && p.deviceTokenHash === tokenHash
+  );
+  if (!pk) throw new Error('Biometric passkey not recognized. Unlock with your passphrase.');
+
+  await preloadBrowserTaxTables();
+  const wrapKeyBytes = new Uint8Array(
+    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(deviceToken))
+  );
+  const wrapKey = await importRawAesKey(wrapKeyBytes);
+  const rawMaster = await decryptBytes(wrapKey, pk.wrappedKeyIvB64, pk.wrappedKeyCtB64);
+  const key = await importRawAesKey(rawMaster);
+  const dbBytes = await decryptBytes(key, rec.ivB64, rec.ciphertextB64);
+
+  const SQL = await getSqlJs();
+  const rawDb = new SQL.Database(dbBytes);
+  const db = new BrowserDatabaseSync(rawDb);
+  initSchema(db);
+  if (activeSession) activeSession.db.close();
+
+  const autoLockRow = db.prepare("SELECT value FROM vault_meta WHERE key = 'auto_lock_minutes'").get() as
+    | { value: string }
+    | undefined;
+  activeSession = {
+    username: rec.username,
+    displayName: rec.displayName,
+    salt: fromB64(rec.saltB64),
+    key,
+    db,
+    createdAt: rec.createdAt,
+    lastActivity: Date.now(),
+    autoLockMinutes: Number(autoLockRow?.value || 30),
+  };
+  logAudit('VAULT_UNLOCKED_PASSKEY', 'Unlocked on-device vault with Biometric Passkey');
+  await persistActiveVault(true);
+  return { username: rec.username, displayName: rec.displayName, csrfToken: 'local-browser-vault' };
 }
 
 export function setBrowserAutoLockMinutes(minutes: number): void {

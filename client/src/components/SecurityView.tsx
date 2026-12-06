@@ -121,7 +121,7 @@ export const SecurityView: React.FC<Props> = ({ username, onLock, onDataChanged 
       const cred = (await navigator.credentials.create({
         publicKey: {
           challenge,
-          rp: { name: 'VaultLedger' },
+          rp: { name: 'Liquid Money' },
           user: { id: userId, name: username, displayName: username },
           pubKeyCredParams: [
             { type: 'public-key', alg: -7 },

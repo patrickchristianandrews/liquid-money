@@ -1,6 +1,7 @@
 import {
   changeBrowserPassphrase,
   decryptJsonWithActiveKey,
+  deleteBrowserPasskey,
   encryptJsonWithActiveKey,
   getActiveSession,
   getBrowserAuthStatus,
@@ -9,10 +10,13 @@ import {
   lockBrowserVault,
   logAudit,
   persistActiveVault,
+  registerBrowserPasskey,
   setBrowserAutoLockMinutes,
   setMeta,
   setupBrowserVault,
+  tryResumeBrowserSession,
   unlockBrowserVault,
+  unlockBrowserVaultWithPasskey,
 } from './browserVault';
 import { preloadBrowserTaxTables } from './browserTaxLoader';
 import { seedDemoData } from '../../../server/db/seed';
@@ -267,7 +271,12 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
   }
 
   if (method === 'POST' && pathname === '/auth/passkey-unlock') {
-    throw new Error('Biometric passkeys require an HTTPS server; use your passphrase on this offline PWA.');
+    const res = await unlockBrowserVaultWithPasskey(
+      String(body.username || ''),
+      String(body.credentialId || ''),
+      String(body.deviceUnlockSecret || body.deviceToken || '')
+    );
+    return { ok: true, ...res } as T;
   }
 
   if (method === 'POST' && pathname === '/auth/lock') {
@@ -276,6 +285,7 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
   }
 
   // ---------- REQUIRE UNLOCKED VAULT BELOW ----------
+  await tryResumeBrowserSession();
   const session = getActiveSession();
   if (!session) {
     const err = new Error('Vault is locked. Please unlock with your passphrase.') as Error & { locked?: boolean };
@@ -293,20 +303,41 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
   // ---------- SECURITY & BACKUPS ----------
   if (method === 'GET' && pathname === '/security') {
     const st = await getBrowserAuthStatus();
-    const auditLog = db.prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT 40').all();
+    const recentAudit = db.prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT 40').all();
     const secrets = db.prepare('SELECT id, provider, label, created_at, updated_at FROM vault_secrets').all();
-    const passkeys = db.prepare('SELECT id, label, created_at FROM passkeys').all();
+    const passkeys = db.prepare('SELECT id, label, credential_id, created_at FROM passkeys').all();
     return {
       ...st.security,
       currentUser: st.currentUser,
       vaultCount: st.vaultCount,
-      autoSyncEnabled: false,
-      autoSyncIntervalMinutes: 60,
-      lastAutoSyncAt: null,
+      autoSyncHours: Number(getMeta('auto_sync_hours') || 24),
+      autoSnapshotMonthly: getMeta('auto_snapshot_monthly') !== 'false',
+      lastAutoSync: getMeta('last_auto_sync') || null,
       secrets,
       passkeys,
-      auditLog,
+      recentAudit,
     } as T;
+  }
+
+  if (method === 'POST' && pathname === '/security/passkeys') {
+    const tokenBytes = crypto.getRandomValues(new Uint8Array(32));
+    const deviceUnlockSecret = Array.from(tokenBytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    const res = await registerBrowserPasskey({
+      label: String(body.label || 'Biometric Passkey'),
+      credentialId: String(body.credentialId || ''),
+      deviceToken: deviceUnlockSecret,
+    });
+    return { ok: true, id: res.id, deviceUnlockSecret } as T;
+  }
+
+  if (method === 'DELETE' && pathname.startsWith('/security/passkeys/')) {
+    await deleteBrowserPasskey(pathname.slice('/security/passkeys/'.length));
+    return { ok: true } as T;
+  }
+
+  if (method === 'DELETE' && pathname.startsWith('/security/secrets/')) {
+    db.prepare('DELETE FROM vault_secrets WHERE id = ?').run(pathname.slice('/security/secrets/'.length));
+    return finalize({ ok: true }) as Promise<T>;
   }
 
   if (method === 'POST' && pathname === '/security/change-passphrase') {
@@ -320,11 +351,13 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
   }
 
   if (method === 'POST' && pathname === '/security/sync-settings') {
+    if (body.autoSyncHours !== undefined) setMeta('auto_sync_hours', String(Number(body.autoSyncHours) || 24));
+    if (body.autoSnapshotMonthly !== undefined) setMeta('auto_snapshot_monthly', String(Boolean(body.autoSnapshotMonthly)));
     return finalize({ ok: true }) as Promise<T>;
   }
 
   if (method === 'POST' && pathname === '/security/run-scheduled') {
-    return finalize({ ok: true, snapshotTaken: false, syncedAccounts: 0 }) as Promise<T>;
+    return finalize({ ok: true, plaidSynced: 0, simpleFinSynced: 0, snapshotCreated: false }) as Promise<T>;
   }
 
   if (method === 'GET' && pathname === '/security/export') {
@@ -962,6 +995,7 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
 
   // ---------- STORES & FUZZY STUDIO ----------
   if (method === 'GET' && pathname === '/stores') {
+    const includeIsolated = q.get('includeIsolated') === 'true';
     const txs = getAllEnrichedTransactions();
     const map = new Map<string, { storeName: string; transactions: EnrichedTxRow[] }>();
     const ungrouped: EnrichedTxRow[] = [];
@@ -970,6 +1004,7 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
         ungrouped.push(t);
         continue;
       }
+      if (!includeIsolated && t.is_isolated === 1) continue;
       const g = map.get(t.store_name) || { storeName: t.store_name, transactions: [] };
       g.transactions.push(t);
       map.set(t.store_name, g);
@@ -1006,7 +1041,7 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
       };
     }).sort((a, b) => b.netSpend - a.netSpend);
 
-    return { stores, ungroupedTransactions: ungrouped } as T;
+    return { stores, ungrouped } as T;
   }
 
   if (method === 'POST' && pathname === '/stores/merge') {
@@ -1064,7 +1099,12 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
   // ---------- RECEIPTS (AMAZON & MULTI-RETAILER) ----------
   if (method === 'GET' && pathname === '/amazon/orders') {
     const orders = db.prepare('SELECT * FROM amazon_orders ORDER BY order_date DESC').all() as Array<Record<string, unknown>>;
-    const items = db.prepare('SELECT * FROM amazon_items').all() as Array<Record<string, unknown>>;
+    const items = db.prepare('SELECT * FROM amazon_items').all() as Array<{
+      id: string;
+      order_id: string;
+      category: string;
+      item_total: number;
+    }>;
     const matches = db.prepare(`
       SELECT m.*, t.date as tx_date, t.amount as tx_amount, t.raw_name as tx_raw_name,
              a.name as account_name, a.mask as account_mask, a.color as account_color
@@ -1080,14 +1120,27 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
       WHERE t.is_amazon = 1 AND m.id IS NULL
       ORDER BY t.date DESC
     `).all();
+    const catMap = new Map<string, { category: string; count: number; total: number }>();
+    for (const it of items) {
+      const cat = it.category || 'Shopping';
+      const cur = catMap.get(cat) || { category: cat, count: 0, total: 0 };
+      cur.count += 1;
+      cur.total += Number(it.item_total || 0);
+      catMap.set(cat, cur);
+    }
+    const categoryBreakdown = Array.from(catMap.values())
+      .map((c) => ({ ...c, total: Number(c.total.toFixed(2)) }))
+      .sort((a, b) => b.total - a.total);
+
     const enriched = orders.map((o) => ({
       ...o,
       items: items.filter((it) => it.order_id === o.order_id),
-      matches: matches.filter((m) => m.order_id === o.order_id),
+      matchedTransactions: matches.filter((m) => m.order_id === o.order_id),
     }));
     return {
       orders: enriched,
       unmatchedTransactions: unmatchedTx,
+      categoryBreakdown,
       stats: {
         totalOrders: orders.length,
         totalItems: items.length,
@@ -1121,14 +1174,349 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
     return finalize({ ok: true }) as Promise<T>;
   }
 
-  // ---------- CONNECTORS, STATEMENT IMPORT & SAMPLE DATA CLEAR ----------
+  // ---------- CONNECTORS (PLAID, SIMPLEFIN VIA FREE STATELESS RELAY, STATEMENT IMPORT & CLEAR) ----------
+  const getRelayUrl = () => (getMeta('bank_relay_url') || import.meta.env.VITE_BANK_RELAY_URL || '').trim().replace(/\/+$/, '');
+
+  const relayFetch = async (targetUrl: string, init: RequestInit): Promise<Response> => {
+    const relay = getRelayUrl();
+    if (relay) {
+      const headersObj: Record<string, string> = {};
+      if (init.headers) {
+        new Headers(init.headers).forEach((v, k) => {
+          headersObj[k] = v;
+        });
+      }
+      return fetch(relay, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: targetUrl,
+          method: init.method || 'GET',
+          headers: headersObj,
+          body: typeof init.body === 'string' ? init.body : undefined,
+        }),
+      });
+    }
+    try {
+      return await fetch(targetUrl, init);
+    } catch {
+      throw new Error(
+        'Your phone browser blocked direct bank API access (CORS security). Either paste your free Cloudflare Worker Bank Relay URL below (takes 1 min, $0/mo, zero data stored) OR use the 15-second Guided Bank CSV/OFX Import right below!'
+      );
+    }
+  };
+
+  const getBrowserPlaidCfg = async (): Promise<{ clientId: string; secret: string; env: 'sandbox' | 'production' } | null> => {
+    const row = db.prepare("SELECT encrypted_payload FROM vault_secrets WHERE id = 'plaid-config'").get() as
+      | { encrypted_payload: string }
+      | undefined;
+    if (!row) return null;
+    try {
+      return await decryptJsonWithActiveKey<{ clientId: string; secret: string; env: 'sandbox' | 'production' }>(
+        row.encrypted_payload
+      );
+    } catch {
+      return null;
+    }
+  };
+
+  const syncSimpleFinAccessUrl = async (accessUrl: string): Promise<{ accounts: number; transactions: number }> => {
+    const parsed = new URL(accessUrl);
+    const authHeader = 'Basic ' + btoa(`${decodeURIComponent(parsed.username)}:${decodeURIComponent(parsed.password)}`);
+    const cleanBase = `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/$/, '')}`;
+    const startTs = Math.floor((Date.now() - 90 * 86400 * 1000) / 1000);
+    const resp = await relayFetch(`${cleanBase}/accounts?start-date=${startTs}`, {
+      method: 'GET',
+      headers: { Authorization: authHeader },
+    });
+    if (!resp.ok) throw new Error(`SimpleFIN sync failed (${resp.status}).`);
+    const payload = (await resp.json()) as {
+      accounts?: Array<{
+        id: string;
+        name: string;
+        org?: { name?: string };
+        balance?: string | number;
+        transactions?: Array<{ id: string; posted?: number; amount: string | number; description?: string; pending?: boolean }>;
+      }>;
+    };
+    const aliases = db.prepare('SELECT * FROM merchant_aliases').all() as unknown as MerchantAlias[];
+    const now = new Date().toISOString();
+    let acctCount = 0;
+    let txCount = 0;
+
+    for (const a of payload.accounts || []) {
+      const extId = `sfin-${a.id}`;
+      const balNum = Number(a.balance || 0);
+      const isLiab = balNum < 0 || /card|credit|loan|mortgage/i.test(a.name) ? 1 : 0;
+      const type = isLiab ? (/loan|mortgage/i.test(a.name) ? 'loan' : 'credit') : 'depository';
+      const existing = db.prepare('SELECT id FROM accounts WHERE external_id = ?').get(extId) as { id: string } | undefined;
+      let acctId = existing?.id;
+      if (!acctId) {
+        acctId = `acct-sf-${uuid().slice(0, 8)}`;
+        db.prepare(`
+          INSERT INTO accounts (id, external_id, provider, institution, name, type, subtype, color, balance, currency, is_liability, last_synced, created_at)
+          VALUES (?, ?, 'simplefin', ?, ?, ?, ?, ?, ?, 'USD', ?, ?, ?)
+        `).run(acctId, extId, a.org?.name || 'SimpleFIN Bank', a.name, type, type, isLiab ? '#6366f1' : '#10b981', Math.abs(balNum), isLiab, now, now);
+      } else {
+        db.prepare('UPDATE accounts SET balance = ?, last_synced = ? WHERE id = ?').run(Math.abs(balNum), now, acctId);
+      }
+      acctCount++;
+
+      for (const t of a.transactions || []) {
+        const txExt = `sfin-tx-${t.id}`;
+        const dup = db.prepare('SELECT id FROM transactions WHERE external_id = ?').get(txExt);
+        if (dup) continue;
+        const amt = Number(t.amount || 0);
+        const dir: 'debit' | 'credit' = amt > 0 ? 'credit' : 'debit';
+        const rawDesc = (t.description || 'Bank Transaction').trim();
+        const norm = normalizeMerchantName(rawDesc, aliases);
+        const dStr = t.posted ? new Date(t.posted * 1000).toISOString().slice(0, 10) : now.slice(0, 10);
+        db.prepare(`
+          INSERT INTO transactions (id, account_id, external_id, date, amount, direction, raw_name, merchant_name, store_name, category, pending, is_amazon, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          `tx-${uuid().slice(0, 12)}`, acctId, txExt, dStr, Number(Math.abs(amt).toFixed(2)), dir,
+          rawDesc, norm.storeName, norm.storeName, norm.suggestedCategory || 'Uncategorized',
+          t.pending ? 1 : 0, norm.isAmazon ? 1 : 0, now
+        );
+        txCount++;
+      }
+    }
+    reconcileAmazonTransactions();
+    return { accounts: acctCount, transactions: txCount };
+  };
+
   if (method === 'GET' && pathname === '/connectors/status') {
+    const plaidCfg = await getBrowserPlaidCfg();
+    const plaidConnections = db
+      .prepare("SELECT id, label, updated_at FROM vault_secrets WHERE provider = 'plaid_item' ORDER BY updated_at DESC")
+      .all();
+    const simplefinConnections = db
+      .prepare("SELECT id, label, updated_at FROM vault_secrets WHERE provider = 'simplefin' ORDER BY updated_at DESC")
+      .all();
     return {
       staticPwaMode: true,
-      plaid: { configured: false, env: 'sandbox', items: [] },
-      simplefin: { items: [] },
+      relayUrl: getRelayUrl(),
+      plaid: {
+        configured: Boolean(plaidCfg),
+        env: plaidCfg?.env || 'sandbox',
+        clientIdPreview: plaidCfg ? `${plaidCfg.clientId.slice(0, 6)}••••` : null,
+        connections: plaidConnections,
+      },
+      simplefin: {
+        connections: simplefinConnections,
+      },
     } as T;
   }
+
+  if (method === 'PUT' && pathname === '/connectors/relay') {
+    const urlVal = String(body.relayUrl || '').trim();
+    if (urlVal && !/^https?:\/\//i.test(urlVal)) {
+      throw new Error('Relay URL must start with https://');
+    }
+    setMeta('bank_relay_url', urlVal);
+    logAudit('RELAY_UPDATED', urlVal ? `Configured stateless bank relay URL` : 'Cleared bank relay URL');
+    return finalize({ ok: true, relayUrl: urlVal }) as Promise<T>;
+  }
+
+  if (method === 'POST' && pathname === '/connectors/plaid/config') {
+    const clientId = String(body.clientId || '').trim();
+    const secret = String(body.secret || '').trim();
+    const env = body.env === 'production' ? 'production' : 'sandbox';
+    if (!clientId || !secret) throw new Error('Plaid Client ID and Secret are required.');
+    const enc = await encryptJsonWithActiveKey({ clientId, secret, env });
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO vault_secrets (id, provider, label, encrypted_payload, created_at, updated_at)
+      VALUES ('plaid-config', 'plaid_config', ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET label = excluded.label, encrypted_payload = excluded.encrypted_payload, updated_at = excluded.updated_at
+    `).run(`Plaid (${env})`, enc, now, now);
+    return finalize({ ok: true }) as Promise<T>;
+  }
+
+  if (method === 'POST' && pathname === '/connectors/plaid/link-token') {
+    const cfg = await getBrowserPlaidCfg();
+    if (!cfg) throw new Error('Save your Plaid Client ID & Secret first.');
+    const host = cfg.env === 'production' ? 'https://production.plaid.com' : 'https://sandbox.plaid.com';
+    const resp = await relayFetch(`${host}/link/token/create`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_id: cfg.clientId,
+        secret: cfg.secret,
+        client_name: 'Liquid Money',
+        user: { client_user_id: session.username },
+        products: ['transactions'],
+        country_codes: ['US'],
+        language: 'en',
+      }),
+    });
+    const json = (await resp.json()) as { link_token?: string; error_message?: string };
+    if (!resp.ok || !json.link_token) throw new Error(json.error_message || 'Plaid link-token error.');
+    return { link_token: json.link_token } as T;
+  }
+
+  if (method === 'POST' && pathname === '/connectors/plaid/exchange') {
+    const cfg = await getBrowserPlaidCfg();
+    if (!cfg) throw new Error('Plaid is not configured.');
+    const host = cfg.env === 'production' ? 'https://production.plaid.com' : 'https://sandbox.plaid.com';
+    const resp = await relayFetch(`${host}/item/public_token/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_id: cfg.clientId,
+        secret: cfg.secret,
+        public_token: String(body.publicToken || ''),
+      }),
+    });
+    const json = (await resp.json()) as { access_token?: string; item_id?: string; error_message?: string };
+    if (!resp.ok || !json.access_token) throw new Error(json.error_message || 'Plaid exchange failed.');
+    const enc = await encryptJsonWithActiveKey({
+      accessToken: json.access_token,
+      itemId: json.item_id,
+      institutionName: String(body.institutionName || 'Connected Bank'),
+    });
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO vault_secrets (id, provider, label, encrypted_payload, created_at, updated_at)
+      VALUES (?, 'plaid_item', ?, ?, ?, ?)
+    `).run(`plaid-${uuid().slice(0, 10)}`, String(body.institutionName || 'Connected Bank'), enc, now, now);
+    return finalize({ ok: true, synced: { accounts: 0, transactions: 0 } }) as Promise<T>;
+  }
+
+  if (method === 'POST' && pathname === '/connectors/plaid/sync') {
+    const cfg = await getBrowserPlaidCfg();
+    if (!cfg) throw new Error('Plaid is not configured.');
+    const host = cfg.env === 'production' ? 'https://production.plaid.com' : 'https://sandbox.plaid.com';
+    const items = db.prepare("SELECT id, label, encrypted_payload FROM vault_secrets WHERE provider = 'plaid_item'").all() as Array<{
+      id: string;
+      label: string;
+      encrypted_payload: string;
+    }>;
+    let totalAccts = 0;
+    let totalTxs = 0;
+    const aliases = db.prepare('SELECT * FROM merchant_aliases').all() as unknown as MerchantAlias[];
+    const now = new Date().toISOString();
+
+    for (const item of items) {
+      const dec = await decryptJsonWithActiveKey<{ accessToken: string; institutionName: string }>(item.encrypted_payload);
+      const aResp = await relayFetch(`${host}/accounts/get`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client_id: cfg.clientId, secret: cfg.secret, access_token: dec.accessToken }),
+      });
+      const aJson = (await aResp.json()) as {
+        accounts?: Array<{
+          account_id: string;
+          name: string;
+          mask?: string;
+          type: string;
+          subtype?: string;
+          balances: { current?: number; limit?: number };
+        }>;
+      };
+      const acctMap = new Map<string, string>();
+      for (const a of aJson.accounts || []) {
+        const extId = `plaid-${a.account_id}`;
+        const isLiab = a.type === 'credit' || a.type === 'loan' ? 1 : 0;
+        const ex = db.prepare('SELECT id FROM accounts WHERE external_id = ?').get(extId) as { id: string } | undefined;
+        let acctId = ex?.id;
+        if (!acctId) {
+          acctId = `acct-pl-${uuid().slice(0, 8)}`;
+          db.prepare(`
+            INSERT INTO accounts (id, external_id, provider, institution, name, mask, type, subtype, color, balance, credit_limit, currency, is_liability, last_synced, created_at)
+            VALUES (?, ?, 'plaid', ?, ?, ?, ?, ?, ?, ?, ?, 'USD', ?, ?, ?)
+          `).run(
+            acctId, extId, dec.institutionName, a.name, a.mask || null, a.type, a.subtype || a.type,
+            isLiab ? '#6366f1' : '#10b981', Math.abs(Number(a.balances.current || 0)), a.balances.limit || null,
+            isLiab, now, now
+          );
+        } else {
+          db.prepare('UPDATE accounts SET balance = ?, last_synced = ? WHERE id = ?').run(Math.abs(Number(a.balances.current || 0)), now, acctId);
+        }
+        acctMap.set(a.account_id, acctId);
+        totalAccts++;
+      }
+
+      const startD = new Date(Date.now() - 90 * 86400 * 1000).toISOString().slice(0, 10);
+      const endD = now.slice(0, 10);
+      const tResp = await relayFetch(`${host}/transactions/get`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          client_id: cfg.clientId,
+          secret: cfg.secret,
+          access_token: dec.accessToken,
+          start_date: startD,
+          end_date: endD,
+        }),
+      });
+      const tJson = (await tResp.json()) as {
+        transactions?: Array<{
+          transaction_id: string;
+          account_id: string;
+          date: string;
+          amount: number;
+          name: string;
+          pending?: boolean;
+        }>;
+      };
+      for (const t of tJson.transactions || []) {
+        const acctId = acctMap.get(t.account_id);
+        if (!acctId) continue;
+        const txExt = `plaid-tx-${t.transaction_id}`;
+        if (db.prepare('SELECT id FROM transactions WHERE external_id = ?').get(txExt)) continue;
+        const dir: 'debit' | 'credit' = t.amount < 0 ? 'credit' : 'debit';
+        const norm = normalizeMerchantName(t.name, aliases);
+        db.prepare(`
+          INSERT INTO transactions (id, account_id, external_id, date, amount, direction, raw_name, merchant_name, store_name, category, pending, is_amazon, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          `tx-${uuid().slice(0, 12)}`, acctId, txExt, t.date, Number(Math.abs(t.amount).toFixed(2)), dir,
+          t.name, norm.storeName, norm.storeName, norm.suggestedCategory || 'Uncategorized',
+          t.pending ? 1 : 0, norm.isAmazon ? 1 : 0, now
+        );
+        totalTxs++;
+      }
+    }
+    reconcileAmazonTransactions();
+    return finalize({ ok: true, accounts: totalAccts, transactions: totalTxs }) as Promise<T>;
+  }
+
+  if (method === 'POST' && pathname === '/connectors/simplefin/claim') {
+    const rawToken = String(body.setupToken || '').trim();
+    if (!rawToken) throw new Error('Paste your SimpleFIN Setup Token first.');
+    const claimUrl = atob(rawToken).trim();
+    if (!claimUrl.startsWith('https://')) throw new Error('Invalid SimpleFIN Setup Token.');
+    const resp = await relayFetch(claimUrl, { method: 'POST' });
+    if (!resp.ok) throw new Error(`SimpleFIN token claim failed (${resp.status}). Tokens are single-use.`);
+    const accessUrl = (await resp.text()).trim();
+    const enc = await encryptJsonWithActiveKey({ accessUrl });
+    const now = new Date().toISOString();
+    const label = String(body.label || 'SimpleFIN Bridge').trim();
+    db.prepare(`
+      INSERT INTO vault_secrets (id, provider, label, encrypted_payload, created_at, updated_at)
+      VALUES (?, 'simplefin', ?, ?, ?, ?)
+    `).run(`sfin-${uuid().slice(0, 10)}`, label, enc, now, now);
+    const synced = await syncSimpleFinAccessUrl(accessUrl);
+    return finalize({ ok: true, synced }) as Promise<T>;
+  }
+
+  if (method === 'POST' && pathname === '/connectors/simplefin/sync') {
+    const items = db.prepare("SELECT encrypted_payload FROM vault_secrets WHERE provider = 'simplefin'").all() as Array<{
+      encrypted_payload: string;
+    }>;
+    let accounts = 0;
+    let transactions = 0;
+    for (const it of items) {
+      const dec = await decryptJsonWithActiveKey<{ accessUrl: string }>(it.encrypted_payload);
+      const r = await syncSimpleFinAccessUrl(dec.accessUrl);
+      accounts += r.accounts;
+      transactions += r.transactions;
+    }
+    return finalize({ ok: true, accounts, transactions }) as Promise<T>;
+  }
+
   if (method === 'POST' && pathname === '/connectors/statement/import') {
     const res = importStatementTransactions({
       accountId: String(body.accountId || ''),
@@ -1172,12 +1560,6 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
     }
     logAudit(mode === 'all' ? 'VAULT_CLEARED_ALL' : 'DEMO_DATA_CLEARED', `Cleared (${mode})`);
     return finalize({ ok: true, mode }) as Promise<T>;
-  }
-
-  if (pathname.startsWith('/connectors/plaid/') || pathname.startsWith('/connectors/simplefin/')) {
-    throw new Error(
-      'In 100% Zero-Server Static PWA mode, sync bank accounts instantly using Statement Import (CSV / OFX / QFX) or manual entries — zero backend server required!'
-    );
   }
 
   throw new Error(`Unsupported local route: ${method} ${pathname}`);

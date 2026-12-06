@@ -1,12 +1,11 @@
 {
-  "appVersion": "1.2.0",
+  "appVersion": "1.2.1",
   "rulesVersion": "2026.1",
   "releasedAt": "2026-12-05",
   "highlights": [
-    "All 50 U.S. States + DC income tax & state payroll/PFML rates (updatable via tax-tables.json)",
-    "Local/city income tax, Additional Medicare (0.9%), NIIT (3.8%), Capital Gains & Property Tax estimation",
-    "Cash Tips tracker & full-vault tax estimator with explicit Estimate Only notice",
-    "Upcoming Bills Due & Payment Reminders + Full Transaction Editor",
-    "Daily Cycle Breakdown (Projected Income, Spend, Spend Left & Spend/Day vs Budgeted/Day) + Mortgage-amortized Net Worth Forecast"
+    "Fixed all static PWA pages (Connect Banks, Security & Backups, Receipts, Stores) + added ErrorBoundary protection",
+    "Prevented mobile pull-down-to-refresh logout + added automatic session resume & on-device Face ID / Touch ID Passkeys",
+    "Added 1-tap Connect Banks mobile button, bank portal login shortcuts, and live SimpleFIN/Plaid support via free stateless Cloudflare Relay",
+    "All 50 U.S. States + DC income tax & state payroll/PFML rates + Cash Tips tracker + Upcoming Bills Due reminders"
   ]
 }
