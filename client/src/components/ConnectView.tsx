@@ -1141,52 +1141,116 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
             )}
 
             {walletMode === 'iphone' && (() => {
-              const base = `${window.location.origin}${window.location.pathname}`;
-              const iosTemplate = `${base}?quick_tx=1&amount=[Amount]&merchant=[Merchant]&card=[Card or Pass]`;
+              const base = `${window.location.origin}${window.location.pathname}?quick_alert=`;
               return (
-                <div style={{ fontSize: 13, lineHeight: 1.55 }}>
-                  <ol style={{ paddingLeft: 18, margin: '0 0 10px', display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <li>Open iPhone&apos;s built-in <strong>Shortcuts</strong> app → <strong>Automation</strong> → <strong>+</strong>.</li>
-                    <li>Tap <strong>Transaction</strong> (Apple Pay) → select <strong>all cards in your Apple Wallet</strong> → <strong>Run Immediately</strong>.</li>
-                    <li>Add <strong>Open URLs</strong> and paste this link (swap bracketed words for Shortcuts&apos; <em>Amount</em>, <em>Merchant</em> &amp; <em>Card</em> buttons):</li>
-                  </ol>
+                <div style={{ fontSize: 13, lineHeight: 1.6, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ fontWeight: 700, color: '#38bdf8' }}>
+                    iPhone Setup (iOS 18+ Shortcuts — All Cards in Apple Wallet)
+                  </div>
+
+                  <div style={{ padding: 12, borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
+                    <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 6 }}>Phase 1 — Create the Wallet Trigger</div>
+                    <ol style={{ paddingLeft: 18, margin: 0, display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: 'var(--text-muted)' }}>
+                      <li>Open Apple&apos;s built-in <strong>Shortcuts</strong> app → tap the <strong>Automation</strong> tab at the bottom.</li>
+                      <li>Tap <strong>+</strong> (top right) → scroll down and tap <strong>Transaction</strong> <em>(Wallet icon)</em>.</li>
+                      <li>Select <strong>all cards in your Apple Wallet</strong> you want to track → choose <strong>Run Immediately</strong> → tap <strong>Next</strong>.</li>
+                      <li>Tap <strong>New Blank Automation</strong> <em>(or Create New Shortcut)</em>.</li>
+                    </ol>
+                  </div>
+
+                  <div style={{ padding: 12, borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
+                    <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 6 }}>Phase 2 — Add 4 Simple Actions (So Store Names With Spaces Work!)</div>
+                    <ol style={{ paddingLeft: 18, margin: 0, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5, color: 'var(--text-muted)' }}>
+                      <li>
+                        Add action <strong>Text</strong> and type:<br />
+                        <code style={{ display: 'inline-block', marginTop: 3, padding: '3px 7px', borderRadius: 6, background: 'rgba(15,23,42,0.7)', color: '#e2e8f0', fontSize: 11.5 }}>
+                          Spent [Amount] at [Merchant] on [Card or Pass]
+                        </code>
+                        <div style={{ fontSize: 11.5, marginTop: 3, color: '#a5b4fc' }}>
+                          <strong>How to insert variables on modern iOS:</strong> Tap <strong>Shortcut Input</strong> above the keyboard → then <strong>tap the blue &ldquo;Shortcut Input&rdquo; bubble</strong> → scroll down and pick <strong>Amount</strong>. Repeat the exact same way to insert <strong>Merchant</strong> and <strong>Card or Pass</strong>!
+                        </div>
+                      </li>
+                      <li>
+                        Add action <strong>URL Encode</strong> <em>(it automatically connects to the Text block above so spaces, $, and &amp; never cause an &ldquo;Invalid URL&rdquo; error)</em>.
+                      </li>
+                      <li>
+                        Add action <strong>URL</strong> → paste the link below, then tap <strong>URL Encoded Text</strong> right after the <code>=</code> sign:
+                      </li>
+                      <li>
+                        Add action <strong>Open URLs</strong> <em>(it automatically opens the URL block above)</em> → tap <strong>Done</strong>!
+                      </li>
+                    </ol>
+                  </div>
+
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                    <code style={{ flex: '1 1 240px', padding: '7px 10px', borderRadius: 8, background: 'var(--bg-subtle)', fontSize: 11.5, wordBreak: 'break-all' }}>
-                      {iosTemplate}
+                    <code style={{ flex: '1 1 240px', padding: '8px 10px', borderRadius: 8, background: 'var(--bg-subtle)', fontSize: 11.5, wordBreak: 'break-all' }}>
+                      {base}
                     </code>
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"
-                      onClick={() => copyTriggerUrl(iosTemplate, 'iPhone Apple Wallet')}
+                      onClick={() => copyTriggerUrl(base, 'iPhone Apple Wallet base')}
                     >
-                      Copy Link
+                      Copy Base URL
                     </button>
+                  </div>
+
+                  <div style={{ fontSize: 11.5, color: 'var(--text-dim)', lineHeight: 1.5 }}>
+                    <strong>2 Quick Tips:</strong> (1) <strong>Don&apos;t test with the Play ▶ button</strong> in Shortcuts — iOS only fills in <em>Shortcut Input</em> during a real physical Apple Pay tap at a store terminal. (2) Apple only triggers this on <strong>in-store tap-to-pay</strong> (for online purchases &amp; past months, upload your monthly PDF/CSV statement above).
                   </div>
                 </div>
               );
             })()}
 
             {walletMode === 'android' && (() => {
-              const base = `${window.location.origin}${window.location.pathname}`;
-              const androidTemplate = `${base}?quick_alert=[NotificationText]`;
+              const base = `${window.location.origin}${window.location.pathname}?quick_alert=`;
+              const macroUrl = `${base}{not_title} {notification}`;
               return (
-                <div style={{ fontSize: 13, lineHeight: 1.55 }}>
-                  <p style={{ margin: '0 0 8px', color: 'var(--text-muted)' }}>
-                    <strong>1-Tap (No Extra Apps):</strong> Highlight any bank text or email → tap{' '}
-                    <strong>Share → Liquid Money</strong>.<br />
-                    <strong>Fully Automatic:</strong> In <strong>Samsung Modes &amp; Routines</strong> or free{' '}
-                    <strong>MacroDroid</strong>, open this link whenever a Google Wallet or bank purchase alert arrives:
-                  </p>
+                <div style={{ fontSize: 13, lineHeight: 1.6, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ padding: 12, borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid rgba(16,185,129,0.35)' }}>
+                    <div style={{ fontWeight: 700, fontSize: 12.5, color: '#34d399', marginBottom: 4 }}>
+                      Option A — Zero Extra Apps (Works on Every Android Phone)
+                    </div>
+                    <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-muted)' }}>
+                      Install Liquid Money via Chrome (<strong>⋮ → Install app</strong>). Then anytime you
+                      get a Google Wallet receipt email or bank purchase text, highlight it → tap{' '}
+                      <strong>Share → Liquid Money</strong> and it logs automatically!
+                    </p>
+                  </div>
+
+                  <div style={{ padding: 12, borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
+                    <div style={{ fontWeight: 700, fontSize: 12.5, color: '#38bdf8', marginBottom: 6 }}>
+                      Option B — Fully Automatic on Every Tap (Free MacroDroid App)
+                    </div>
+                    <p style={{ fontSize: 11.5, color: 'var(--text-dim)', marginTop: 0, marginBottom: 8 }}>
+                      <em>Note: Built-in Samsung Modes &amp; Routines cannot pass notification text into a URL, so free MacroDroid (from Google Play) works on all Android, Samsung, and Pixel phones.</em>
+                    </p>
+                    <ol style={{ paddingLeft: 18, margin: 0, display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12.5, color: 'var(--text-muted)' }}>
+                      <li>
+                        <strong>Turn on Notification Access:</strong> Open Android <strong>Settings → Notification access</strong> <em>(or Apps → Special app access → Notification access)</em> → toggle <strong>MacroDroid ON</strong>.
+                      </li>
+                      <li>
+                        <strong>Add Trigger:</strong> Open <strong>MacroDroid → Add Macro → Triggers (+)</strong> → <strong>Device Events → Notification → Notification Received</strong> → <strong>Select Application(s)</strong> → check <strong>Google Wallet</strong> <em>(and your bank apps like Chase/Citi/Amex)</em> → optionally set Text Content to <em>Contains <code>$</code></em> → tap <strong>OK</strong>.
+                      </li>
+                      <li>
+                        <strong>Add Action:</strong> Tap <strong>Actions (+)</strong> → <strong>Web Interactions</strong> <em>(or Connectivity)</em> → <strong>Open Website</strong> → paste the URL below (or tap the <strong><code>{'{T}'}</code> Magic Text</strong> button to insert <code>{'{not_title}'}</code> and <code>{'{notification}'}</code> after <code>=</code>) → check <strong>URL Encode Parameters</strong> if shown → tap <strong>OK</strong>.
+                      </li>
+                      <li>
+                        Name your macro (e.g., <em>Liquid Money Wallet</em>) and tap the <strong>✓</strong> checkmark to save!
+                      </li>
+                    </ol>
+                  </div>
+
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                    <code style={{ flex: '1 1 240px', padding: '7px 10px', borderRadius: 8, background: 'var(--bg-subtle)', fontSize: 11.5, wordBreak: 'break-all' }}>
-                      {androidTemplate}
+                    <code style={{ flex: '1 1 240px', padding: '8px 10px', borderRadius: 8, background: 'var(--bg-subtle)', fontSize: 11.5, wordBreak: 'break-all' }}>
+                      {macroUrl}
                     </code>
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"
-                      onClick={() => copyTriggerUrl(androidTemplate, 'Android Auto-Log')}
+                      onClick={() => copyTriggerUrl(macroUrl, 'Android MacroDroid')}
                     >
-                      Copy Link
+                      Copy MacroDroid URL
                     </button>
                   </div>
                 </div>

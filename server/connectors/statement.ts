@@ -272,6 +272,7 @@ function extractDateFromText(text: string): string {
 
 function cleanMerchantCandidate(raw: string): string {
   return raw
+    .replace(/^(?:google\s+wallet|apple\s+pay|wallet\s+alert|payment\s+alert)[:\-\s]+/i, '')
     .replace(/\b(on\s+your\s+.*|with\s+your\s+.*|using\s+your\s+.*|ending\s+in\s+\d{4}.*|card\s*#?\s*\d{4}.*|account\s+ending.*|for\s+\$[\d,.]+.*|on\s+\d{1,2}\/\d{1,2}.*)$/i, '')
     .replace(/^[\s\-:|•,]+|[\s\-:|•,.!?]+$/g, '')
     .replace(/\s+/g, ' ')
@@ -295,9 +296,11 @@ export function parseSmartBankText(rawInput: string): SmartParsedTx[] {
   const chunks = looksLikeAlertParagraph ? [text.replace(/\n+/g, ' ')] : lines;
 
   for (const chunk of chunks) {
-    // Must contain a dollar/currency amount
-    const amtMatch = chunk.match(/([+-])?\s*\$\s*([\d,]+(?:\.\d{1,2})?)/) ||
-      chunk.match(/\b([+-])?(\d{1,6}\.\d{2})\b/);
+    // Must contain a dollar/currency amount (supports "$42.18", "$42", "42.18", or "Spent 42 at ...")
+    const amtMatch =
+      chunk.match(/([+-])?\s*\$\s*([\d,]+(?:\.\d{1,2})?)/) ||
+      chunk.match(/\b([+-])?(\d{1,6}\.\d{2})\b/) ||
+      chunk.match(/\b(?:spent|paid|amount)\s+([+-])?([\d,]+(?:\.\d{1,2})?)\b/i);
     if (!amtMatch) continue;
     const sign = amtMatch[1] || '';
     const amount = Number(amtMatch[2].replace(/,/g, ''));
@@ -325,7 +328,7 @@ export function parseSmartBankText(rawInput: string): SmartParsedTx[] {
     // Extract merchant name using common bank-alert phrasing first, then fallback to stripping amount/date
     let merchant = '';
     const phrasePatterns = [
-      /\b(?:at|with|to|from)\s+([A-Za-z0-9][A-Za-z0-9 &'.\-/*#]{1,50}?)(?=\s+(?:on|for|using|with\s+card|ending|was|has|is)\b|[.,!?]|$)/i,
+      /\b(?:at|with|to|from)\s+([A-Za-z0-9][A-Za-z0-9 &'.\-/*#]{1,50}?)(?=\s+(?:on|for|using|with\s+(?:card|your|visa|mastercard|amex|discover|debit|credit|••|\*)|ending|was|has|is)\b|[.,!?•]|$)/i,
       /\b(?:merchant|vendor|store)\s*[:\-]\s*([A-Za-z0-9][A-Za-z0-9 &'.\-/*#]{1,50})/i,
     ];
     for (const pat of phrasePatterns) {
