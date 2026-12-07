@@ -14,6 +14,7 @@ import {
   Bell,
   CheckCircle2,
   Circle,
+  X,
 } from 'lucide-react';
 import { api } from '../api';
 import { fmtMoney, type Account, type BillReminderItem, type BillRemindersSummary } from '../types';
@@ -40,13 +41,15 @@ interface RecurringItem {
   accountColor: string;
   source: 'detected' | 'manual';
   notes: string | null;
+  detectionReason?: string;
+  confidence?: 'high' | 'medium';
   priceChange: {
     previousAmount: number;
     delta: number;
     pctIncrease: number;
     annualImpact: number;
   } | null;
-  history: Array<{ date: string; amount: number }>;
+  history: Array<{ date: string; amount: number; rawName?: string }>;
 }
 
 interface RecurringPayload {
@@ -81,6 +84,14 @@ export const RecurringView: React.FC<Props> = ({ accounts, onDataChanged }) => {
   const [showAdd, setShowAdd] = useState(false);
   const [showDismissed, setShowDismissed] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [detailPopup, setDetailPopup] = useState<
+    | { kind: 'sub'; item: RecurringItem }
+    | { kind: 'bill'; bill: BillReminderItem }
+    | { kind: 'kpi'; metric: 'monthly' | 'annual' | 'upcoming14' | 'creep' | 'due7' | 'due30' | 'paid' }
+    | null
+  >(null);
+  const [editSubAmt, setEditSubAmt] = useState('');
+  const [editSubCadence, setEditSubCadence] = useState<'weekly' | 'biweekly' | 'monthly' | 'annual'>('monthly');
 
   const [form, setForm] = useState({
     storeName: '',
@@ -250,6 +261,31 @@ export const RecurringView: React.FC<Props> = ({ accounts, onDataChanged }) => {
     onDataChanged();
   };
 
+  const handleSaveSubOverride = async (item: RecurringItem) => {
+    await api('/recurring', {
+      method: 'POST',
+      body: JSON.stringify({
+        storeName: item.storeName,
+        amount: Number(editSubAmt || item.latestAmount),
+        cadence: editSubCadence,
+        billingDay: Number(item.nextEstimatedDate.slice(8, 10)) || 1,
+        accountId: item.accountId || undefined,
+        category: item.category,
+        notes: item.notes || undefined,
+      }),
+    });
+    setNotice(`Updated "${item.storeName}" (${fmtMoney(Number(editSubAmt || item.latestAmount))} · ${editSubCadence}).`);
+    setDetailPopup(null);
+    await load();
+    onDataChanged();
+  };
+
+  const openSubDetail = (item: RecurringItem) => {
+    setEditSubAmt(String(item.latestAmount));
+    setEditSubCadence(item.cadence);
+    setDetailPopup({ kind: 'sub', item });
+  };
+
   if (!data) return <div style={{ color: 'var(--text-muted)' }}>Analyzing recurring charges...</div>;
 
   return (
@@ -317,7 +353,11 @@ export const RecurringView: React.FC<Props> = ({ accounts, onDataChanged }) => {
               marginBottom: 14,
             }}
           >
-            <div style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--bg-subtle)' }}>
+            <div
+              className="clickable-block"
+              onClick={() => setDetailPopup({ kind: 'kpi', metric: 'due7' })}
+              style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid transparent' }}
+            >
               <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Due Next 7 Days / Overdue</div>
               <div
                 className="mono"
@@ -332,27 +372,35 @@ export const RecurringView: React.FC<Props> = ({ accounts, onDataChanged }) => {
               </div>
               <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                 {reminders.dueWithin7DaysCount} bill(s)
-                {reminders.overdueCount > 0 && ` · ${reminders.overdueCount} overdue`}
+                {reminders.overdueCount > 0 && ` · ${reminders.overdueCount} overdue`} · Click for list
               </div>
             </div>
 
-            <div style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--bg-subtle)' }}>
+            <div
+              className="clickable-block"
+              onClick={() => setDetailPopup({ kind: 'kpi', metric: 'due30' })}
+              style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid transparent' }}
+            >
               <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Due Next 30 Days</div>
               <div className="mono" style={{ fontSize: 18, fontWeight: 700, marginTop: 2, color: '#38bdf8' }}>
                 {fmtMoney(reminders.dueWithin30DaysTotal)}
               </div>
               <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                {reminders.dueWithin30DaysCount} upcoming bill(s)
+                {reminders.dueWithin30DaysCount} upcoming bill(s) · Click for list
               </div>
             </div>
 
-            <div style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--bg-subtle)' }}>
+            <div
+              className="clickable-block"
+              onClick={() => setDetailPopup({ kind: 'kpi', metric: 'paid' })}
+              style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid transparent' }}
+            >
               <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Marked Paid This Period</div>
               <div className="mono" style={{ fontSize: 18, fontWeight: 700, marginTop: 2, color: '#34d399' }}>
                 {fmtMoney(reminders.paidThisMonthTotal)}
               </div>
               <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                {reminders.paidThisMonthCount} bill(s) paid
+                {reminders.paidThisMonthCount} bill(s) paid · Click for list
               </div>
             </div>
           </div>
@@ -384,8 +432,13 @@ export const RecurringView: React.FC<Props> = ({ accounts, onDataChanged }) => {
                           ? 'Due Today'
                           : `In ${b.daysUntilDue}d`;
                     return (
-                      <tr key={b.billKey} style={{ opacity: b.isPaid ? 0.65 : 1 }}>
-                        <td>
+                      <tr
+                        key={b.billKey}
+                        className="clickable-row"
+                        style={{ opacity: b.isPaid ? 0.65 : 1 }}
+                        onClick={() => setDetailPopup({ kind: 'bill', bill: b })}
+                      >
+                        <td onClick={(e) => e.stopPropagation()}>
                           <button
                             type="button"
                             className="btn btn-ghost btn-sm"
@@ -442,7 +495,7 @@ export const RecurringView: React.FC<Props> = ({ accounts, onDataChanged }) => {
                         <td className="mono" style={{ textAlign: 'right', fontWeight: 700 }}>
                           {fmtMoney(b.amount)}
                         </td>
-                        <td style={{ textAlign: 'right' }}>
+                        <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
                           {b.source === 'custom' && (
                             <button
                               type="button"
@@ -623,18 +676,18 @@ export const RecurringView: React.FC<Props> = ({ accounts, onDataChanged }) => {
         </div>
       )}
 
-      {/* KPI Strip */}
+      {/* KPI Strip — Click Any Block for Detailed Breakdown */}
       <div className="kpi-grid">
-        <div className="kpi-card">
+        <div className="kpi-card clickable-block" onClick={() => setDetailPopup({ kind: 'kpi', metric: 'monthly' })}>
           <div className="kpi-label">
             <span>Monthly Recurring Total</span>
             <Repeat size={15} color="#6366f1" />
           </div>
           <div className="kpi-value mono">{fmtMoney(data.totalMonthly)}/mo</div>
-          <div className="kpi-sub">{data.subscriptions.length} active recurring charge(s)</div>
+          <div className="kpi-sub">{data.subscriptions.length} active charge(s) · Click for details</div>
         </div>
 
-        <div className="kpi-card">
+        <div className="kpi-card clickable-block" onClick={() => setDetailPopup({ kind: 'kpi', metric: 'annual' })}>
           <div className="kpi-label">
             <span>Annual Subscription Burn</span>
             <TrendingUp size={15} color="#f59e0b" />
@@ -642,10 +695,10 @@ export const RecurringView: React.FC<Props> = ({ accounts, onDataChanged }) => {
           <div className="kpi-value mono" style={{ color: '#fbbf24' }}>
             {fmtMoney(data.totalAnnual)}/yr
           </div>
-          <div className="kpi-sub">Total annualized recurring commitment</div>
+          <div className="kpi-sub">Total annualized commitment · Click for details</div>
         </div>
 
-        <div className="kpi-card">
+        <div className="kpi-card clickable-block" onClick={() => setDetailPopup({ kind: 'kpi', metric: 'upcoming14' })}>
           <div className="kpi-label">
             <span>Upcoming (Next 14 Days)</span>
             <Calendar size={15} color="#06b6d4" />
@@ -654,11 +707,11 @@ export const RecurringView: React.FC<Props> = ({ accounts, onDataChanged }) => {
             {fmtMoney(data.upcomingNext14Days.total)}
           </div>
           <div className="kpi-sub">
-            {data.upcomingNext14Days.count} estimated charge(s) due soon
+            {data.upcomingNext14Days.count} charge(s) due soon · Click for details
           </div>
         </div>
 
-        <div className="kpi-card">
+        <div className="kpi-card clickable-block" onClick={() => setDetailPopup({ kind: 'kpi', metric: 'creep' })}>
           <div className="kpi-label">
             <span>Price-Creep Increases</span>
             <AlertTriangle size={15} color="#f43f5e" />
@@ -671,8 +724,8 @@ export const RecurringView: React.FC<Props> = ({ accounts, onDataChanged }) => {
           </div>
           <div className="kpi-sub">
             {data.priceCreepCount > 0
-              ? `${data.priceCreepCount} subscription(s) raised prices`
-              : 'No recent price increases detected'}
+              ? `${data.priceCreepCount} raised prices · Click for details`
+              : 'No recent price increases · Click for details'}
           </div>
         </div>
       </div>
@@ -720,8 +773,12 @@ export const RecurringView: React.FC<Props> = ({ accounts, onDataChanged }) => {
                 const isChecked = checkedCancel.has(s.storeName);
                 return (
                   <React.Fragment key={s.storeName}>
-                    <tr style={isChecked ? { background: 'rgba(16, 185, 129, 0.08)' } : undefined}>
-                      <td>
+                    <tr
+                      className="clickable-row"
+                      style={isChecked ? { background: 'rgba(16, 185, 129, 0.08)' } : undefined}
+                      onClick={() => openSubDetail(s)}
+                    >
+                      <td onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
                           checked={isChecked}
@@ -737,9 +794,10 @@ export const RecurringView: React.FC<Props> = ({ accounts, onDataChanged }) => {
                               type="button"
                               className="btn btn-ghost btn-sm"
                               style={{ padding: 2 }}
-                              onClick={() =>
-                                setExpanded((p) => ({ ...p, [s.storeName]: !p[s.storeName] }))
-                              }
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setExpanded((p) => ({ ...p, [s.storeName]: !p[s.storeName] }));
+                              }}
                             >
                               {isExp ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                             </button>
@@ -758,9 +816,10 @@ export const RecurringView: React.FC<Props> = ({ accounts, onDataChanged }) => {
                           )}
                         </div>
                         <div style={{ fontSize: 11.5, color: 'var(--text-dim)', marginTop: 2 }}>
-                          {s.occurrences > 0
-                            ? `${s.occurrences} charges detected · last billed ${s.lastDate}`
-                            : 'Tracked manually'}
+                          {s.detectionReason ||
+                            (s.occurrences > 0
+                              ? `${s.occurrences} charges detected · last billed ${s.lastDate}`
+                              : 'Tracked manually')}
                           {s.notes && ` · ${s.notes}`}
                         </div>
                       </td>
@@ -789,7 +848,7 @@ export const RecurringView: React.FC<Props> = ({ accounts, onDataChanged }) => {
                       <td className="mono" style={{ textAlign: 'right', color: '#fbbf24', fontWeight: 600 }}>
                         {fmtMoney(s.annualCost)}/yr
                       </td>
-                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
                         {s.source === 'manual' ? (
                           <button
                             type="button"
@@ -881,6 +940,264 @@ export const RecurringView: React.FC<Props> = ({ accounts, onDataChanged }) => {
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Clickable Block Detail Popup Modal */}
+      {detailPopup && (
+        <div className="modal-backdrop" onClick={() => setDetailPopup(null)}>
+          <div className="modal-card" style={{ maxWidth: 600 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <h3 style={{ fontSize: 17, fontWeight: 700 }}>
+                {detailPopup.kind === 'sub'
+                  ? `${detailPopup.item.storeName} — Subscription Details`
+                  : detailPopup.kind === 'bill'
+                    ? `${detailPopup.bill.name} — Bill Details`
+                    : detailPopup.metric === 'monthly'
+                      ? 'Monthly Recurring Charges Breakdown'
+                      : detailPopup.metric === 'annual'
+                        ? 'Annual Recurring Commitment Breakdown'
+                        : detailPopup.metric === 'upcoming14'
+                          ? 'Recurring Charges Due in Next 14 Days'
+                          : detailPopup.metric === 'creep'
+                            ? 'Detected Price-Creep Increases'
+                            : detailPopup.metric === 'due7'
+                              ? 'Bills Due Within 7 Days / Overdue'
+                              : detailPopup.metric === 'due30'
+                                ? 'Bills Due Within 30 Days'
+                                : 'Bills Marked Paid This Period'}
+              </h3>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDetailPopup(null)}>
+                <X size={16} />
+              </button>
+            </div>
+
+            {detailPopup.kind === 'sub' && (() => {
+              const s = detailPopup.item;
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+                    <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
+                      <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Per Charge</div>
+                      <div className="mono" style={{ fontSize: 18, fontWeight: 700 }}>{fmtMoney(s.latestAmount)}</div>
+                    </div>
+                    <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
+                      <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Monthly Equivalent</div>
+                      <div className="mono" style={{ fontSize: 18, fontWeight: 700, color: '#38bdf8' }}>{fmtMoney(s.monthlyCost)}/mo</div>
+                    </div>
+                    <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
+                      <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Annual Total</div>
+                      <div className="mono" style={{ fontSize: 18, fontWeight: 700, color: '#fbbf24' }}>{fmtMoney(s.annualCost)}/yr</div>
+                    </div>
+                  </div>
+
+                  <div style={{ padding: 11, borderRadius: 9, background: 'var(--bg-subtle)', fontSize: 12.5, lineHeight: 1.55 }}>
+                    <div><strong>Why Detected:</strong> {s.detectionReason || 'Recurring billing pattern'}</div>
+                    <div><strong>Card / Account:</strong> {s.accountName}{s.accountMask ? ` ••${s.accountMask}` : ''}</div>
+                    <div><strong>Next Estimated Charge:</strong> {s.nextEstimatedDate} ({s.daysUntilNext === 0 ? 'today' : `in ${s.daysUntilNext} days`})</div>
+                    {s.priceChange && (
+                      <div style={{ color: '#fda4af', marginTop: 4 }}>
+                        <strong>Price Increase Detected:</strong> {fmtMoney(s.priceChange.previousAmount)} → {fmtMoney(s.latestAmount)} (+{s.priceChange.pctIncrease}% / +{fmtMoney(s.priceChange.annualImpact)}/yr)
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Quick Edit Amount / Cadence */}
+                  <div style={{ padding: 11, borderRadius: 9, background: 'rgba(99,102,241,0.08)', border: '1px solid rgba(99,102,241,0.28)' }}>
+                    <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 8 }}>Adjust Amount or Cadence</div>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <input
+                        type="number"
+                        step="0.01"
+                        className="input mono"
+                        style={{ width: 120 }}
+                        value={editSubAmt}
+                        onChange={(e) => setEditSubAmt(e.target.value)}
+                      />
+                      <select
+                        className="select"
+                        value={editSubCadence}
+                        onChange={(e) => setEditSubCadence(e.target.value as 'weekly' | 'biweekly' | 'monthly' | 'annual')}
+                      >
+                        <option value="monthly">Monthly</option>
+                        <option value="annual">Annual</option>
+                        <option value="biweekly">Bi-Weekly</option>
+                        <option value="weekly">Weekly</option>
+                      </select>
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => handleSaveSubOverride(s)}>
+                        Save Changes
+                      </button>
+                    </div>
+                  </div>
+
+                  {s.history.length > 0 && (
+                    <div>
+                      <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>
+                        Matched Historical Charges ({s.history.length})
+                      </div>
+                      <div className="table-wrap" style={{ maxHeight: 190, overflowY: 'auto' }}>
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>Date</th>
+                              <th>Statement Description</th>
+                              <th style={{ textAlign: 'right' }}>Amount</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {s.history.map((h, idx) => (
+                              <tr key={idx}>
+                                <td className="mono" style={{ fontSize: 12 }}>{h.date}</td>
+                                <td style={{ fontSize: 12, color: 'var(--text-muted)' }}>{h.rawName || s.storeName}</td>
+                                <td className="mono" style={{ textAlign: 'right', fontWeight: 600 }}>{fmtMoney(h.amount)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', paddingTop: 6, borderTop: '1px solid var(--border)' }}>
+                    {s.source === 'manual' ? (
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        onClick={async () => {
+                          await handleDeleteManual(s.storeName);
+                          setDetailPopup(null);
+                        }}
+                      >
+                        <Trash2 size={13} /> Delete Subscription
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        onClick={async () => {
+                          await handleDismiss(s.storeName);
+                          setDetailPopup(null);
+                        }}
+                      >
+                        <EyeOff size={13} /> Not a Subscription (Hide)
+                      </button>
+                    )}
+                    <button type="button" className="btn btn-sm" onClick={() => setDetailPopup(null)}>
+                      Close
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {detailPopup.kind === 'bill' && (() => {
+              const b = detailPopup.bill;
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 10 }}>
+                    <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
+                      <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Amount Due</div>
+                      <div className="mono" style={{ fontSize: 20, fontWeight: 700 }}>{fmtMoney(b.amount)}</div>
+                    </div>
+                    <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
+                      <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Due Date</div>
+                      <div className="mono" style={{ fontSize: 18, fontWeight: 700 }}>{b.dueDate}</div>
+                    </div>
+                  </div>
+                  <div style={{ padding: 11, borderRadius: 9, background: 'var(--bg-subtle)', fontSize: 12.5, lineHeight: 1.55 }}>
+                    <div><strong>Category:</strong> {b.category}</div>
+                    <div><strong>Source:</strong> {b.source === 'card_due' ? 'Credit Card Due Date' : b.source === 'recurring' ? 'Recurring Subscription' : 'Custom Reminder'}</div>
+                    {b.accountName && <div><strong>Account:</strong> {b.accountName}</div>}
+                    <div><strong>Auto-Pay:</strong> {b.autopay ? 'Yes' : 'No (Manual payment)'}</div>
+                    {b.notes && <div><strong>Notes:</strong> {b.notes}</div>}
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn btn-emerald btn-sm"
+                      onClick={async () => {
+                        await handleToggleBillPaid(b);
+                        setDetailPopup(null);
+                      }}
+                    >
+                      <CheckCircle2 size={14} /> {b.isPaid ? 'Mark Unpaid' : 'Mark as Paid'}
+                    </button>
+                    <button type="button" className="btn btn-sm" onClick={() => setDetailPopup(null)}>
+                      Close
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {detailPopup.kind === 'kpi' && (() => {
+              const m = detailPopup.metric;
+              if (m === 'due7' || m === 'due30' || m === 'paid') {
+                const list = (reminders?.bills || []).filter((b) =>
+                  m === 'paid' ? b.isPaid : m === 'due7' ? !b.isPaid && b.daysUntilDue <= 7 : !b.isPaid && b.daysUntilDue <= 30
+                );
+                return list.length === 0 ? (
+                  <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>No bills in this group right now.</p>
+                ) : (
+                  <div className="table-wrap" style={{ maxHeight: 300, overflowY: 'auto' }}>
+                    <table>
+                      <thead>
+                        <tr><th>Bill</th><th>Due Date</th><th style={{ textAlign: 'right' }}>Amount</th></tr>
+                      </thead>
+                      <tbody>
+                        {list.map((b) => (
+                          <tr key={b.billKey}>
+                            <td><strong>{b.name}</strong></td>
+                            <td className="mono" style={{ fontSize: 12 }}>{b.dueDate}</td>
+                            <td className="mono" style={{ textAlign: 'right', fontWeight: 600 }}>{fmtMoney(b.amount)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              }
+              const list =
+                m === 'upcoming14'
+                  ? data.subscriptions.filter((s) => s.daysUntilNext <= 14)
+                  : m === 'creep'
+                    ? data.subscriptions.filter((s) => s.priceChange !== null)
+                    : data.subscriptions;
+              return list.length === 0 ? (
+                <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>No recurring charges in this category.</p>
+              ) : (
+                <div className="table-wrap" style={{ maxHeight: 300, overflowY: 'auto' }}>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Service</th>
+                        <th>Cadence</th>
+                        <th style={{ textAlign: 'right' }}>{m === 'annual' ? 'Annual' : 'Monthly'}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {list.map((s) => (
+                        <tr key={s.storeName} className="clickable-row" onClick={() => openSubDetail(s)}>
+                          <td>
+                            <strong>{s.storeName}</strong>
+                            {m === 'creep' && s.priceChange && (
+                              <div style={{ fontSize: 11.5, color: '#fda4af' }}>
+                                {fmtMoney(s.priceChange.previousAmount)} → {fmtMoney(s.latestAmount)} (+{s.priceChange.pctIncrease}%)
+                              </div>
+                            )}
+                          </td>
+                          <td style={{ textTransform: 'capitalize', color: 'var(--text-muted)' }}>{s.cadence}</td>
+                          <td className="mono" style={{ textAlign: 'right', fontWeight: 600 }}>
+                            {m === 'annual' ? `${fmtMoney(s.annualCost)}/yr` : `${fmtMoney(s.monthlyCost)}/mo`}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
+          </div>
         </div>
       )}
 

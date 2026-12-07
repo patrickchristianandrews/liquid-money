@@ -257,6 +257,26 @@ body {
   padding: 16px 18px;
 }
 
+.clickable-block {
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+}
+
+.clickable-block:hover {
+  border-color: rgba(129, 140, 248, 0.55) !important;
+  box-shadow: 0 8px 22px rgba(99, 102, 241, 0.16);
+  transform: translateY(-1px);
+}
+
+.clickable-row {
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.clickable-row:hover td {
+  background: rgba(99, 102, 241, 0.08) !important;
+}
+
 .kpi-label {
   font-size: 12px;
   font-weight: 500;

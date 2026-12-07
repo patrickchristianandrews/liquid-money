@@ -1,11 +1,11 @@
 {
-  "appVersion": "1.7.1",
+  "appVersion": "1.8.0",
   "rulesVersion": "2026.1",
-  "releasedAt": "2026-12-05",
+  "releasedAt": "2026-12-06",
   "highlights": [
-    "100% Private On-Device PDF Bank Statement Upload (multi-file .pdf/.csv/.ofx/.qfx) — upload monthly PDF statements straight from Chase, Citi, BofA, Amex, Capital One, Wells Fargo, Apple Card & more",
-    "Direct bank & shopping download links with bank-specific click-paths and automatic +/- sign detection",
-    "Apple Wallet & Google Wallet auto-sync (new purchases going forward) + step-by-step past transaction import for all cards",
-    "50-State + DC Tax & Cash Tips Estimator, Upcoming Bills Due Reminders, and Full Transaction Editor"
+    "Track Credit Scores Over Time for the Same Company/Bureau with per-company progress charts, point-change badges, and 1-tap inline quick-log popups",
+    "Much more accurate Recurring Charges & Subscriptions detector (excludes everyday coffee/gas/groceries/retail/same-day duplicates, checks strict cadence regularity & recency, and adds inline Edit + Not-a-Subscription controls)",
+    "Clickable Detail Popups across Overview KPI & Cycle blocks, Accounts, Categories, Stores, Credit Bureaus, and Recurring Subscriptions/Bills",
+    "100% Private On-Device Multi-Page PDF Bank Statement Upload + Unified 1-Screen Account Setup"
   ]
 }

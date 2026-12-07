@@ -16,6 +16,7 @@ import {
   Package,
   RefreshCw,
   Trash2,
+  X,
 } from 'lucide-react';
 import { api } from '../api';
 import { fmtMoney, type OverviewResponse } from '../types';
@@ -115,6 +116,19 @@ export const OverviewView: React.FC<Props> = ({
   };
 
   const [clearingDemo, setClearingDemo] = useState(false);
+  const [blockPopup, setBlockPopup] = useState<
+    | { kind: 'networth' }
+    | { kind: 'debt' }
+    | { kind: 'spend' }
+    | { kind: 'isolated' }
+    | { kind: 'cycle'; metric: 'income' | 'spend' | 'pace' | 'left' }
+    | { kind: 'account'; acct: OverviewResponse['insights']['spendByAccount'][number] }
+    | { kind: 'category'; cat: OverviewResponse['insights']['trueCategories'][number] }
+    | { kind: 'store'; store: OverviewResponse['insights']['topStores'][number] }
+    | { kind: 'insight'; card: OverviewResponse['insights']['cards'][number] }
+    | { kind: 'recurring'; rec: OverviewResponse['insights']['recurring'][number] }
+    | null
+  >(null);
 
   const handleClearDemo = async (mode: 'demo_only' | 'all') => {
     setClearingDemo(true);
@@ -302,7 +316,11 @@ export const OverviewView: React.FC<Props> = ({
                 gap: 10,
               }}
             >
-              <div style={{ padding: '9px 12px', borderRadius: 9, background: 'var(--bg-subtle)' }}>
+              <div
+                className="clickable-block"
+                onClick={() => setBlockPopup({ kind: 'cycle', metric: 'income' })}
+                style={{ padding: '9px 12px', borderRadius: 9, background: 'var(--bg-subtle)', border: '1px solid transparent' }}
+              >
                 <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Projected Cycle Income</div>
                 <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6, marginTop: 2 }}>
                   <strong className="mono" style={{ fontSize: 16, color: '#34d399' }}>
@@ -313,11 +331,15 @@ export const OverviewView: React.FC<Props> = ({
                   </span>
                 </div>
                 <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
-                  Logged: {fmtMoney(cp.income)}
+                  Logged: {fmtMoney(cp.income)} · Click for details
                 </div>
               </div>
 
-              <div style={{ padding: '9px 12px', borderRadius: 9, background: 'var(--bg-subtle)' }}>
+              <div
+                className="clickable-block"
+                onClick={() => setBlockPopup({ kind: 'cycle', metric: 'spend' })}
+                style={{ padding: '9px 12px', borderRadius: 9, background: 'var(--bg-subtle)', border: '1px solid transparent' }}
+              >
                 <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Projected Cycle Spend</div>
                 <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6, marginTop: 2 }}>
                   <strong className="mono" style={{ fontSize: 16, color: overPace ? '#fda4af' : '#fbbf24' }}>
@@ -328,11 +350,15 @@ export const OverviewView: React.FC<Props> = ({
                   </span>
                 </div>
                 <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
-                  Spent so far: {fmtMoney(cp.netSpend)}
+                  Spent so far: {fmtMoney(cp.netSpend)} · Click for details
                 </div>
               </div>
 
-              <div style={{ padding: '9px 12px', borderRadius: 9, background: 'var(--bg-subtle)' }}>
+              <div
+                className="clickable-block"
+                onClick={() => setBlockPopup({ kind: 'cycle', metric: 'pace' })}
+                style={{ padding: '9px 12px', borderRadius: 9, background: 'var(--bg-subtle)', border: '1px solid transparent' }}
+              >
                 <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Daily Pace vs. Budgeted</div>
                 <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6, marginTop: 2 }}>
                   <strong className="mono" style={{ fontSize: 16, color: overPace ? '#fda4af' : '#34d399' }}>
@@ -351,7 +377,11 @@ export const OverviewView: React.FC<Props> = ({
                 </div>
               </div>
 
-              <div style={{ padding: '9px 12px', borderRadius: 9, background: 'var(--bg-subtle)' }}>
+              <div
+                className="clickable-block"
+                onClick={() => setBlockPopup({ kind: 'cycle', metric: 'left' })}
+                style={{ padding: '9px 12px', borderRadius: 9, background: 'var(--bg-subtle)', border: '1px solid transparent' }}
+              >
                 <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Current Spend Left</div>
                 <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6, marginTop: 2 }}>
                   <strong className="mono" style={{ fontSize: 16, color: spendLeft >= 0 ? '#38bdf8' : '#fda4af' }}>
@@ -462,9 +492,9 @@ export const OverviewView: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Top KPI Strip */}
+      {/* Top KPI Strip — Click Any Block for Details Popup */}
       <div className="kpi-grid">
-        <div className="kpi-card">
+        <div className="kpi-card clickable-block" onClick={() => setBlockPopup({ kind: 'networth' })}>
           <div className="kpi-label">
             <span>Net Worth</span>
             <TrendingUp size={15} color="#10b981" />
@@ -473,11 +503,11 @@ export const OverviewView: React.FC<Props> = ({
             {fmtMoney(netWorth.netWorth)}
           </div>
           <div className="kpi-sub">
-            Assets {fmtMoney(netWorth.totalAssets)} − Debt {fmtMoney(netWorth.totalLiabilities)}
+            Assets {fmtMoney(netWorth.totalAssets)} − Debt {fmtMoney(netWorth.totalLiabilities)} · Click for details
           </div>
         </div>
 
-        <div className="kpi-card">
+        <div className="kpi-card clickable-block" onClick={() => setBlockPopup({ kind: 'debt' })}>
           <div className="kpi-label">
             <span>Credit Card Debt</span>
             <CreditCard size={15} color="#f59e0b" />
@@ -486,12 +516,11 @@ export const OverviewView: React.FC<Props> = ({
             {fmtMoney(netWorth.creditCardDebt)}
           </div>
           <div className="kpi-sub">
-            {debt.overallUtilization}% of {fmtMoney(debt.totalCreditLimit)} limit · ~
-            {fmtMoney(debt.monthlyInterestBurn)}/mo est. interest
+            {debt.overallUtilization}% of {fmtMoney(debt.totalCreditLimit)} limit · Click for cards
           </div>
         </div>
 
-        <div className="kpi-card">
+        <div className="kpi-card clickable-block" onClick={() => setBlockPopup({ kind: 'spend' })}>
           <div className="kpi-label">
             <span>Net Everyday Spend</span>
             <Wallet size={15} color="#818cf8" />
@@ -499,11 +528,11 @@ export const OverviewView: React.FC<Props> = ({
           <div className="kpi-value mono">{fmtMoney(insights.totalSpending)}</div>
           <div className="kpi-sub">
             Debits {fmtMoney(insights.totalDebits)} ·{' '}
-            <span style={{ color: '#34d399' }}>Credits +{fmtMoney(insights.totalCredits)}</span>
+            <span style={{ color: '#34d399' }}>Credits +{fmtMoney(insights.totalCredits)}</span> · Click for details
           </div>
         </div>
 
-        <div className="kpi-card">
+        <div className="kpi-card clickable-block" onClick={() => setBlockPopup({ kind: 'isolated' })}>
           <div className="kpi-label">
             <span>Isolated / Planned Plans</span>
             <CalendarClock size={15} color="#c084fc" />
@@ -512,8 +541,7 @@ export const OverviewView: React.FC<Props> = ({
             {fmtMoney(insights.isolatedSummary.total)}
           </div>
           <div className="kpi-sub">
-            {insights.isolatedSummary.count} isolated purchase(s) ·{' '}
-            {includeIsolated ? 'counted above' : 'ring-fenced from spend'}
+            {insights.isolatedSummary.count} isolated purchase(s) · Click for details
           </div>
         </div>
       </div>
@@ -596,7 +624,12 @@ export const OverviewView: React.FC<Props> = ({
                 const maxNet = Math.max(...insights.spendByAccount.map((x) => Math.abs(x.net)), 1);
                 const pct = Math.min(100, (Math.max(0, a.net) / maxNet) * 100);
                 return (
-                  <div key={a.accountId}>
+                  <div
+                    key={a.accountId}
+                    className="clickable-block"
+                    onClick={() => setBlockPopup({ kind: 'account', acct: a })}
+                    style={{ padding: '6px 8px', borderRadius: 9, border: '1px solid transparent' }}
+                  >
                     <div
                       style={{
                         display: 'flex',
@@ -655,7 +688,12 @@ export const OverviewView: React.FC<Props> = ({
               {insights.trueCategories.slice(0, widePanels.categories ? 12 : 7).map((c, idx) => {
                 const palette = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#06b6d4', '#a855f7', '#3b82f6'];
                 return (
-                  <div key={c.category}>
+                  <div
+                    key={c.category}
+                    className="clickable-block"
+                    onClick={() => setBlockPopup({ kind: 'category', cat: c })}
+                    style={{ padding: '6px 8px', borderRadius: 9, border: '1px solid transparent' }}
+                  >
                     <div
                       style={{
                         display: 'flex',
@@ -716,7 +754,11 @@ export const OverviewView: React.FC<Props> = ({
                 </thead>
                 <tbody>
                   {insights.topStores.slice(0, widePanels.stores ? 8 : 6).map((s) => (
-                    <tr key={s.storeName}>
+                    <tr
+                      key={s.storeName}
+                      className="clickable-row"
+                      onClick={() => setBlockPopup({ kind: 'store', store: s })}
+                    >
                       <td>
                         <strong>{s.storeName}</strong>
                         {s.credits > 0 && (
@@ -845,6 +887,8 @@ export const OverviewView: React.FC<Props> = ({
                 return (
                   <div
                     key={c.id}
+                    className="clickable-block"
+                    onClick={() => setBlockPopup({ kind: 'insight', card: c })}
                     style={{
                       padding: '13px 15px',
                       borderRadius: 11,
@@ -922,7 +966,11 @@ export const OverviewView: React.FC<Props> = ({
                 </thead>
                 <tbody>
                   {insights.recurring.map((r) => (
-                    <tr key={r.storeName}>
+                    <tr
+                      key={r.storeName}
+                      className="clickable-row"
+                      onClick={() => setBlockPopup({ kind: 'recurring', rec: r })}
+                    >
                       <td>
                         <strong>{r.storeName}</strong>
                       </td>
@@ -944,6 +992,274 @@ export const OverviewView: React.FC<Props> = ({
           )}
         </section>
       </div>
+
+      {/* CLICKABLE BLOCK DETAIL POPUP MODAL */}
+      {blockPopup && (
+        <div className="modal-backdrop" onClick={() => setBlockPopup(null)}>
+          <div className="modal-card" style={{ maxWidth: 600 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <h3 style={{ fontSize: 17, fontWeight: 700 }}>
+                {blockPopup.kind === 'networth'
+                  ? 'Net Worth Breakdown'
+                  : blockPopup.kind === 'debt'
+                    ? 'Credit Card Debt & Utilization'
+                    : blockPopup.kind === 'spend'
+                      ? 'Net Everyday Spend Details'
+                      : blockPopup.kind === 'isolated'
+                        ? 'Isolated & Planned Purchases'
+                        : blockPopup.kind === 'cycle'
+                          ? `${cycleAnalytics?.activeCycle.name || 'Spending Cycle'} — Details`
+                          : blockPopup.kind === 'account'
+                            ? `${blockPopup.acct.accountName} — Spend Details`
+                            : blockPopup.kind === 'category'
+                              ? `${blockPopup.cat.category} — Category Breakdown`
+                              : blockPopup.kind === 'store'
+                                ? `${blockPopup.store.storeName} — Store Summary`
+                                : blockPopup.kind === 'insight'
+                                  ? blockPopup.card.title
+                                  : `${blockPopup.rec.storeName} — Recurring Charge`}
+              </h3>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setBlockPopup(null)}>
+                <X size={16} />
+              </button>
+            </div>
+
+            {blockPopup.kind === 'networth' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+                  <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
+                    <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Total Assets</div>
+                    <div className="mono" style={{ fontSize: 18, fontWeight: 700, color: '#34d399' }}>{fmtMoney(netWorth.totalAssets)}</div>
+                  </div>
+                  <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
+                    <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Total Debt</div>
+                    <div className="mono" style={{ fontSize: 18, fontWeight: 700, color: '#fda4af' }}>{fmtMoney(netWorth.totalLiabilities)}</div>
+                  </div>
+                  <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
+                    <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Net Worth</div>
+                    <div className="mono" style={{ fontSize: 18, fontWeight: 700 }}>{fmtMoney(netWorth.netWorth)}</div>
+                  </div>
+                </div>
+                <div className="table-wrap" style={{ maxHeight: 240, overflowY: 'auto' }}>
+                  <table>
+                    <thead><tr><th>Account</th><th>Type</th><th style={{ textAlign: 'right' }}>Balance</th></tr></thead>
+                    <tbody>
+                      {netWorth.accounts.map((a) => (
+                        <tr key={a.id}>
+                          <td><strong>{a.name}</strong> {a.mask ? `••${a.mask}` : ''}</td>
+                          <td style={{ color: 'var(--text-muted)', textTransform: 'capitalize' }}>{a.type}</td>
+                          <td className="mono" style={{ textAlign: 'right', fontWeight: 600, color: a.is_liability ? '#fda4af' : '#34d399' }}>
+                            {a.is_liability ? `-${fmtMoney(a.balance)}` : fmtMoney(a.balance)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <button type="button" className="btn btn-primary btn-sm" style={{ alignSelf: 'flex-end' }} onClick={() => { setBlockPopup(null); onNavigate('networth'); }}>
+                  Open Full Net Worth Forecast →
+                </button>
+              </div>
+            )}
+
+            {blockPopup.kind === 'debt' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)', fontSize: 12.5 }}>
+                  <strong>Overall Utilization:</strong> {debt.overallUtilization}% ({fmtMoney(netWorth.creditCardDebt)} / {fmtMoney(debt.totalCreditLimit)}) ·{' '}
+                  <strong>Est. Interest:</strong> ~{fmtMoney(debt.monthlyInterestBurn)}/mo ({fmtMoney(debt.annualInterestBurn)}/yr)
+                </div>
+                <div className="table-wrap" style={{ maxHeight: 240, overflowY: 'auto' }}>
+                  <table>
+                    <thead><tr><th>Card</th><th>Util</th><th>APR</th><th style={{ textAlign: 'right' }}>Balance</th></tr></thead>
+                    <tbody>
+                      {debt.creditCards.map((c) => (
+                        <tr key={c.id}>
+                          <td><strong>{c.name}</strong></td>
+                          <td className="mono">{c.utilization}%</td>
+                          <td className="mono">{c.apr ? `${c.apr}%` : '—'}</td>
+                          <td className="mono" style={{ textAlign: 'right', fontWeight: 600, color: '#fbbf24' }}>{fmtMoney(c.balance)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <button type="button" className="btn btn-primary btn-sm" style={{ alignSelf: 'flex-end' }} onClick={() => { setBlockPopup(null); onNavigate('debt'); }}>
+                  Open Debt Payoff Simulator →
+                </button>
+              </div>
+            )}
+
+            {blockPopup.kind === 'spend' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+                  <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
+                    <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Total Debits</div>
+                    <div className="mono" style={{ fontSize: 17, fontWeight: 700 }}>{fmtMoney(insights.totalDebits)}</div>
+                  </div>
+                  <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
+                    <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Refunds / Credits</div>
+                    <div className="mono" style={{ fontSize: 17, fontWeight: 700, color: '#34d399' }}>+{fmtMoney(insights.totalCredits)}</div>
+                  </div>
+                  <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
+                    <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Net Spend</div>
+                    <div className="mono" style={{ fontSize: 17, fontWeight: 700 }}>{fmtMoney(insights.totalSpending)}</div>
+                  </div>
+                </div>
+                <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+                  Top categories: {insights.trueCategories.slice(0, 4).map((c) => `${c.category} (${fmtMoney(c.amount)})`).join(' · ') || 'None yet'}
+                </div>
+                <button type="button" className="btn btn-primary btn-sm" style={{ alignSelf: 'flex-end' }} onClick={() => { setBlockPopup(null); onNavigate('transactions'); }}>
+                  View All Transactions →
+                </button>
+              </div>
+            )}
+
+            {blockPopup.kind === 'isolated' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <p style={{ fontSize: 13, color: 'var(--text-muted)', margin: 0 }}>
+                  Isolated purchases (like 0% APR financing or big one-off buys) are ring-fenced so they don&apos;t distort your everyday monthly spending baseline.
+                </p>
+                {insights.isolatedSummary.items.length === 0 ? (
+                  <p style={{ fontSize: 13 }}>No isolated purchases right now.</p>
+                ) : (
+                  <div className="table-wrap" style={{ maxHeight: 230, overflowY: 'auto' }}>
+                    <table>
+                      <thead><tr><th>Date</th><th>Item / Plan</th><th style={{ textAlign: 'right' }}>Amount</th></tr></thead>
+                      <tbody>
+                        {insights.isolatedSummary.items.map((it) => (
+                          <tr key={it.id}>
+                            <td className="mono" style={{ fontSize: 12 }}>{it.date}</td>
+                            <td><strong>{it.store_name}</strong>{it.plan_label ? ` · ${it.plan_label}` : ''}</td>
+                            <td className="mono" style={{ textAlign: 'right', fontWeight: 600 }}>{fmtMoney(it.amount)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {blockPopup.kind === 'cycle' && cycleAnalytics && (() => {
+              const cp = cycleAnalytics.currentPeriod;
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div style={{ padding: 12, borderRadius: 10, background: 'var(--bg-subtle)', fontSize: 13, lineHeight: 1.6 }}>
+                    <div><strong>Active Cycle:</strong> {cycleAnalytics.activeCycle.name} ({cp.start} → {cp.end})</div>
+                    <div><strong>Progress:</strong> Day {cp.daysElapsed} of {cp.daysTotal} ({cp.daysRemaining} day(s) left)</div>
+                    <div><strong>Projected Income:</strong> {fmtMoney(cp.projectedCycleIncome ?? cp.income)} ({fmtMoney(cp.projectedIncomePerDay ?? 0)}/day · Logged: {fmtMoney(cp.income)})</div>
+                    <div><strong>Projected Spend:</strong> {fmtMoney(cp.projectedEndOfCycleSpend)} ({fmtMoney(cp.dailyBurnRate)}/day · Spent so far: {fmtMoney(cp.netSpend)})</div>
+                    <div><strong>Budgeted Daily Target:</strong> {fmtMoney(cp.budgetedSpendPerDay ?? 0)}/day</div>
+                    <div><strong>Current Spend Left:</strong> {fmtMoney(cp.currentSpendLeft ?? 0)} ({fmtMoney(cp.remainingSpendPerDay ?? 0)}/day remaining)</div>
+                  </div>
+                  <button type="button" className="btn btn-primary btn-sm" style={{ alignSelf: 'flex-end' }} onClick={() => { setBlockPopup(null); onNavigate('cycles'); }}>
+                    Open Day-by-Day Cycle Breakdown →
+                  </button>
+                </div>
+              );
+            })()}
+
+            {blockPopup.kind === 'account' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+                  <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
+                    <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Debits</div>
+                    <div className="mono" style={{ fontSize: 17, fontWeight: 700 }}>{fmtMoney(blockPopup.acct.debits)}</div>
+                  </div>
+                  <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
+                    <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Credits / Refunds</div>
+                    <div className="mono" style={{ fontSize: 17, fontWeight: 700, color: '#34d399' }}>+{fmtMoney(blockPopup.acct.credits)}</div>
+                  </div>
+                  <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
+                    <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Net Spend</div>
+                    <div className="mono" style={{ fontSize: 17, fontWeight: 700 }}>{fmtMoney(blockPopup.acct.net)}</div>
+                  </div>
+                </div>
+                <button type="button" className="btn btn-primary btn-sm" style={{ alignSelf: 'flex-end' }} onClick={() => { setBlockPopup(null); onNavigate('transactions'); }}>
+                  View Ledger Transactions →
+                </button>
+              </div>
+            )}
+
+            {blockPopup.kind === 'category' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ padding: 12, borderRadius: 10, background: 'var(--bg-subtle)', fontSize: 13, lineHeight: 1.6 }}>
+                  <div><strong>Category:</strong> {blockPopup.cat.category}</div>
+                  <div><strong>Total Spend:</strong> <span className="mono">{fmtMoney(blockPopup.cat.amount)}</span></div>
+                  <div><strong>Share of Everyday Spend:</strong> <span className="mono">{blockPopup.cat.pct}%</span></div>
+                </div>
+                <button type="button" className="btn btn-primary btn-sm" style={{ alignSelf: 'flex-end' }} onClick={() => { setBlockPopup(null); onNavigate('transactions'); }}>
+                  Inspect Transactions →
+                </button>
+              </div>
+            )}
+
+            {blockPopup.kind === 'store' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+                  <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
+                    <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Net Spend</div>
+                    <div className="mono" style={{ fontSize: 17, fontWeight: 700 }}>{fmtMoney(blockPopup.store.total)}</div>
+                  </div>
+                  <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
+                    <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Visits</div>
+                    <div className="mono" style={{ fontSize: 17, fontWeight: 700 }}>{blockPopup.store.count}x</div>
+                  </div>
+                  <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
+                    <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Avg Ticket</div>
+                    <div className="mono" style={{ fontSize: 17, fontWeight: 700 }}>{fmtMoney(blockPopup.store.avg)}</div>
+                  </div>
+                </div>
+                {blockPopup.store.credits > 0 && (
+                  <div style={{ fontSize: 12.5, color: '#34d399' }}>
+                    Includes +{fmtMoney(blockPopup.store.credits)} in refunds/credits.
+                  </div>
+                )}
+                <button type="button" className="btn btn-primary btn-sm" style={{ alignSelf: 'flex-end' }} onClick={() => { setBlockPopup(null); onNavigate('stores'); }}>
+                  Open Store Analytics →
+                </button>
+              </div>
+            )}
+
+            {blockPopup.kind === 'insight' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <span className="pill pill-fuzzy">{blockPopup.card.tag}</span>
+                  {blockPopup.card.metric && <span className="pill pill-credit mono">{blockPopup.card.metric}</span>}
+                </div>
+                <p style={{ fontSize: 13.5, color: 'var(--text-muted)', lineHeight: 1.6, margin: 0 }}>
+                  {blockPopup.card.summary}
+                </p>
+              </div>
+            )}
+
+            {blockPopup.kind === 'recurring' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+                  <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
+                    <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Per Charge</div>
+                    <div className="mono" style={{ fontSize: 17, fontWeight: 700 }}>{fmtMoney(blockPopup.rec.amount)}</div>
+                  </div>
+                  <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
+                    <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Annualized</div>
+                    <div className="mono" style={{ fontSize: 17, fontWeight: 700, color: '#fbbf24' }}>{fmtMoney(blockPopup.rec.annualEstimate)}/yr</div>
+                  </div>
+                  <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
+                    <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Occurrences</div>
+                    <div className="mono" style={{ fontSize: 17, fontWeight: 700 }}>{blockPopup.rec.occurrences}x</div>
+                  </div>
+                </div>
+                <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+                  Last billed: <span className="mono">{blockPopup.rec.lastDate}</span>
+                </div>
+                <button type="button" className="btn btn-primary btn-sm" style={{ alignSelf: 'flex-end' }} onClick={() => { setBlockPopup(null); onNavigate('recurring'); }}>
+                  Manage / Dismiss in Subscriptions →
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -786,24 +786,123 @@ export function computeInsights(includeIsolated = false) {
     lastDate: string;
   }> = [];
 
-  for (const [storeName, list] of txByStore.entries()) {
-    if (list.length < 2) continue;
-    const amounts = list.map((x) => Math.abs(x.amount));
-    const avg = amounts.reduce((a, b) => a + b, 0) / amounts.length;
-    const consistent = amounts.every((a) => Math.abs(a - avg) <= Math.max(1.5, avg * 0.08));
+  // Pull dismissed overrides & apply strict cadence + category accuracy matching Recurring tab
+  const dismissedOverrides = new Set(
+    (
+      db
+        .prepare("SELECT store_name FROM recurring_overrides WHERE status = 'dismissed'")
+        .all() as unknown as Array<{ store_name: string }>
+    ).map((r) => r.store_name.toLowerCase())
+  );
+  const activeOverrides = new Set(
+    (
+      db
+        .prepare("SELECT store_name FROM recurring_overrides WHERE status = 'active'")
+        .all() as unknown as Array<{ store_name: string }>
+    ).map((r) => r.store_name.toLowerCase())
+  );
+  const EXCLUDED_REC_CATS = new Set([
+    'Groceries',
+    'Dining',
+    'Dining & Coffee',
+    'Restaurants',
+    'Fast Food',
+    'Coffee',
+    'Gas',
+    'Gas & Fuel',
+    'Fuel',
+    'Travel',
+    'Airlines',
+    'Hotels',
+    'Rideshare',
+    'Shopping',
+    'Retail',
+    'Home Improvement',
+    'Entertainment',
+    'ATM',
+    'Cash',
+    'Transfer',
+    'Peer-to-Peer',
+    'Payment',
+    'Card Payment',
+    'Income',
+    'Fees',
+    'Medical & Pharmacy',
+  ]);
+  const EXCLUDED_REC_STORES =
+    /\b(starbucks|dunkin|chipotle|mcdonald|chick-fil-a|panera|subway|taco\s*bell|wendy|burger\s*king|target|walmart|trader\s*joe|whole\s*foods|kroger|safeway|publix|aldi|wegmans|shell\b|chevron|exxon|mobil|bp\s|sunoco|7-eleven|wawa|lyft|grubhub|venmo|zelle|cash\s*app|home\s*depot|lowe'?s|cvs|walgreens|best\s*buy)\b/i;
+  const KNOWN_SUB_STORES =
+    /\b(netflix|spotify|hulu|disney\+|disney\s*plus|hbo|max\.com|apple\.com\/bill|icloud|apple\s*(?:one|music|tv)|youtube\s*(?:premium|tv)|amazon\s*prime|audible|paramount\+|peacock|chatgpt|openai|claude|anthropic|microsoft\s*365|adobe|dropbox|google\s*(?:one|fi|fiber)|peloton|planet\s*fitness|equinox|la\s*fitness|ymca|at&t|verizon|t-mobile|comcast|xfinity|spectrum|geico|progressive|state\s*farm|allstate|lemonade|rent\b|mortgage|electric|water|insurance|internet|wireless|nytimes|patreon|substack|dashpass|uber\s*one)\b/i;
+  const todayRecMs = new Date(new Date().toISOString().slice(0, 10)).getTime();
+
+  for (const [storeName, rawList] of txByStore.entries()) {
+    const lower = storeName.toLowerCase();
+    if (dismissedOverrides.has(lower)) continue;
+
+    // Sort ascending & deduplicate <5 day clusters
+    const asc = [...rawList].sort((a, b) => a.date.localeCompare(b.date));
+    const list: typeof asc = [];
+    for (const item of asc) {
+      if (list.length === 0) list.push(item);
+      else {
+        const diff = Math.round(
+          (new Date(item.date).getTime() - new Date(list[list.length - 1].date).getTime()) / (86400 * 1000)
+        );
+        if (diff >= 5) list.push(item);
+      }
+    }
+    if (list.length < 2 && !activeOverrides.has(lower)) continue;
+
+    const isKnown = KNOWN_SUB_STORES.test(storeName);
     const isSubCat = list.some(
       (x) =>
         x.category === 'Subscriptions' ||
         x.category === 'Health & Fitness' ||
-        x.category === 'Utilities'
+        x.category === 'Utilities' ||
+        x.category === 'Insurance' ||
+        x.category === 'Housing'
     );
-    if (consistent && (isSubCat || list.length >= 2)) {
+    if (!activeOverrides.has(lower) && !isKnown) {
+      if (EXCLUDED_REC_STORES.test(storeName) || /^amazon$|^uber$|^doordash$/i.test(storeName.trim())) continue;
+      if (list.every((x) => EXCLUDED_REC_CATS.has(x.category))) continue;
+    }
+
+    const amounts = list.map((x) => Math.abs(x.amount)).sort((a, b) => a - b);
+    const medAmt = amounts[Math.floor(amounts.length / 2)];
+    const tol = isKnown || isSubCat ? Math.max(3, medAmt * 0.15) : Math.max(1.5, medAmt * 0.05);
+    const consistent = amounts.every((a) => Math.abs(a - medAmt) <= tol);
+
+    const gaps: number[] = [];
+    for (let i = 1; i < list.length; i++) {
+      gaps.push(
+        Math.round((new Date(list[i].date).getTime() - new Date(list[i - 1].date).getTime()) / (86400 * 1000))
+      );
+    }
+    const sortedGaps = [...gaps].sort((a, b) => a - b);
+    const medGap = sortedGaps[Math.floor(sortedGaps.length / 2)] || 0;
+    const maxDev = gaps.length > 0 ? Math.max(...gaps.map((g) => Math.abs(g - medGap))) : 999;
+    const isMonthly = medGap >= 25 && medGap <= 36 && maxDev <= 8;
+    const isBiweekly = medGap >= 12 && medGap <= 16 && maxDev <= 4;
+    const isAnnual = medGap >= 345 && medGap <= 385 && maxDev <= 15;
+    const daysSinceLast = Math.round((todayRecMs - new Date(list[list.length - 1].date).getTime()) / (86400 * 1000));
+    const recent = isAnnual ? daysSinceLast <= 400 : isBiweekly ? daysSinceLast <= 38 : daysSinceLast <= 70;
+
+    const valid =
+      activeOverrides.has(lower) ||
+      (consistent &&
+        recent &&
+        (isMonthly || isBiweekly || isAnnual) &&
+        ((isKnown || isSubCat) ? list.length >= 2 : list.length >= 3));
+
+    if (valid) {
+      const latestAmt = Math.abs(list[list.length - 1].amount);
+      const mult = isBiweekly ? 26 : isAnnual ? 1 : 12;
       recurring.push({
         storeName,
-        amount: Number(avg.toFixed(2)),
+        amount: Number(latestAmt.toFixed(2)),
         occurrences: list.length,
-        annualEstimate: Number((avg * 12).toFixed(2)),
-        lastDate: list[0].date,
+        annualEstimate: Number((latestAmt * mult).toFixed(2)),
+        lastDate: list[list.length - 1].date,
       });
     }
   }

@@ -1407,12 +1407,54 @@ export function computeAffordabilityAnalysis(input: AffordabilityInput) {
 }
 
 // 8. Dedicated Recurring Charges & Subscriptions Detector + Manager
+const NON_RECURRING_CATEGORIES = new Set([
+  'Groceries',
+  'Dining',
+  'Dining & Coffee',
+  'Restaurants',
+  'Fast Food',
+  'Coffee',
+  'Gas',
+  'Gas & Fuel',
+  'Fuel',
+  'Travel',
+  'Airlines',
+  'Hotels',
+  'Rideshare',
+  'Shopping',
+  'Retail',
+  'Home Improvement',
+  'Entertainment',
+  'ATM',
+  'Cash',
+  'Transfer',
+  'Peer-to-Peer',
+  'Payment',
+  'Card Payment',
+  'Income',
+  'Fees',
+  'Medical & Pharmacy',
+]);
+
+const NON_RECURRING_STORE_RE =
+  /\b(starbucks|dunkin|chipotle|mcdonald|chick-fil-a|panera|subway|taco\s*bell|wendy|burger\s*king|target|walmart|trader\s*joe|whole\s*foods|kroger|safeway|publix|aldi|wegmans|heb\b|shell\b|chevron|exxon|mobil|bp\s|sunoco|marathon|7-eleven|wawa|sheetz|lyft|grubhub|venmo|zelle|cash\s*app|home\s*depot|lowe'?s|cvs|walgreens|best\s*buy|ikea|sephora|ulta|marshalls|tj\s*maxx|ross\s+stores)\b/i;
+
+const KNOWN_SUBSCRIPTION_RE =
+  /\b(netflix|spotify|hulu|disney\+|disney\s*plus|hbo|max\.com|apple\.com\/bill|icloud|apple\s*(?:one|music|tv|arcade|news)|youtube\s*(?:premium|tv|music)|amazon\s*prime|prime\s*video|audible|kindle\s*unlimited|paramount\+|peacock|crunchyroll|chatgpt|openai|claude|anthropic|microsoft\s*365|adobe|dropbox|google\s*(?:one|storage|fi|fiber)|notion|github|peloton|planet\s*fitness|equinox|la\s*fitness|orangetheory|24\s*hour\s*fitness|ymca|at&t|verizon|t-mobile|mint\s*mobile|comcast|xfinity|spectrum|cox\s+comm|geico|progressive|state\s*farm|allstate|lemonade|usaa\s*ins|rent\b|mortgage|electric|water\s*(?:bill|util)|gas\s*util|sewer|trash|hoa\b|nytimes|new\s*york\s*times|wsj|wall\s*street\s*journal|patreon|substack|dashpass|uber\s*one|instacart\+|costco\s*membership|gym|fitness|insurance|internet|wireless|cellular|siriusxm|ring\s*protect|simplisafe|adt\b|nordvpn|1password|bitwarden|icloud\+)\b/i;
+
+function computeMedian(nums: number[]): number {
+  if (nums.length === 0) return 0;
+  const sorted = [...nums].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+}
+
 export function computeRecurringSubscriptions() {
   const db = getDb();
 
   const txs = db
     .prepare(`
-      SELECT t.id, t.date, t.amount, t.store_name, t.category, t.account_id,
+      SELECT t.id, t.date, t.amount, t.store_name, t.raw_name, t.category, t.account_id,
              a.name as account_name, a.mask as account_mask, a.color as account_color
       FROM transactions t
       JOIN accounts a ON a.id = t.account_id
@@ -1425,6 +1467,7 @@ export function computeRecurringSubscriptions() {
     date: string;
     amount: number;
     store_name: string;
+    raw_name: string;
     category: string;
     account_id: string;
     account_name: string;
@@ -1481,13 +1524,15 @@ export function computeRecurringSubscriptions() {
     accountColor: string;
     source: 'detected' | 'manual';
     notes: string | null;
+    detectionReason: string;
+    confidence: 'high' | 'medium';
     priceChange: {
       previousAmount: number;
       delta: number;
       pctIncrease: number;
       annualImpact: number;
     } | null;
-    history: Array<{ date: string; amount: number }>;
+    history: Array<{ date: string; amount: number; rawName?: string }>;
   }
 
   const todayMs = new Date(new Date().toISOString().slice(0, 10)).getTime();
@@ -1495,45 +1540,103 @@ export function computeRecurringSubscriptions() {
   const dismissed: Array<{ storeName: string; category: string; latestAmount: number; occurrences: number }> = [];
   const seenLower = new Set<string>();
 
-  const SUB_CATEGORIES = new Set(['Subscriptions', 'Utilities', 'Health & Fitness', 'Insurance']);
+  const SUB_CATEGORIES = new Set(['Subscriptions', 'Utilities', 'Health & Fitness', 'Insurance', 'Housing', 'Phone & Internet']);
+  const UTILITY_CATEGORIES = new Set(['Utilities', 'Insurance', 'Housing', 'Phone & Internet']);
 
-  for (const [storeName, list] of byStore.entries()) {
+  for (const [storeName, rawList] of byStore.entries()) {
     const lower = storeName.toLowerCase();
     const ov = overrideMap.get(lower);
 
-    if (list.length < 2 && ov?.status !== 'active') continue;
-
-    // Check amount consistency & interval cadence
-    const amounts = list.map((x) => Math.abs(x.amount));
-    const avg = amounts.reduce((a, b) => a + b, 0) / amounts.length;
-    const isSubCat = list.some((x) => SUB_CATEGORIES.has(x.category));
-    const consistent = amounts.every((a) => Math.abs(a - avg) <= Math.max(4, avg * 0.2));
-
-    // Calculate average day interval between consecutive charges
-    let avgGapDays = 30;
-    if (list.length >= 2) {
-      const gaps: number[] = [];
-      for (let i = 1; i < list.length; i++) {
-        const d1 = new Date(list[i - 1].date).getTime();
-        const d2 = new Date(list[i].date).getTime();
-        const g = Math.round((d2 - d1) / (86400 * 1000));
-        if (g >= 5) gaps.push(g);
-      }
-      if (gaps.length > 0) {
-        avgGapDays = Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length);
+    // Deduplicate same-day or <5-day duplicate charges so two coffees in a weekend never look like a billing cycle
+    const list: typeof rawList = [];
+    for (const item of rawList) {
+      if (list.length === 0) {
+        list.push(item);
+      } else {
+        const prevMs = new Date(list[list.length - 1].date).getTime();
+        const curMs = new Date(item.date).getTime();
+        const diffDays = Math.round((curMs - prevMs) / (86400 * 1000));
+        if (diffDays >= 5) {
+          list.push(item);
+        }
       }
     }
 
-    // Require either subscription/utility/fitness category OR reasonably consistent periodic billing (>= 10 days apart)
-    const looksRecurring =
-      ov?.status === 'active' ||
-      (isSubCat && consistent) ||
-      (list.length >= 2 && consistent && avgGapDays >= 12 && avgGapDays <= 45);
+    if (list.length < 2 && ov?.status !== 'active') continue;
 
+    const latest = list[list.length - 1];
+    const combinedText = `${storeName} ${latest.raw_name || ''}`;
+    const isKnownSub = KNOWN_SUBSCRIPTION_RE.test(combinedText);
+    const isExcludedRetail =
+      !isKnownSub &&
+      (NON_RECURRING_STORE_RE.test(combinedText) ||
+        (/^amazon$/i.test(storeName.trim()) && !/prime|music|kindle|audible|aws/i.test(combinedText)) ||
+        (/^uber$/i.test(storeName.trim()) && !/uber\s*one|pass/i.test(combinedText)) ||
+        (/^doordash$/i.test(storeName.trim()) && !/dashpass/i.test(combinedText)));
+    const isExcludedCategory = !isKnownSub && list.every((x) => NON_RECURRING_CATEGORIES.has(x.category));
+
+    // Skip everyday retail/food/gas/P2P unless user explicitly activated it
+    if (ov?.status !== 'active' && (isExcludedRetail || isExcludedCategory)) {
+      continue;
+    }
+
+    const amounts = list.map((x) => Math.abs(x.amount));
+    const medAmt = computeMedian(amounts);
+    const isSubCat = list.some((x) => SUB_CATEGORIES.has(x.category));
+    const isUtility = list.some((x) => UTILITY_CATEGORIES.has(x.category));
+
+    // Tight amount consistency (utilities can vary up to ±30%, known subs ±15%, unknown merchants strict ±5% / $1.50)
+    const amtTolerance = isUtility
+      ? Math.max(8, medAmt * 0.3)
+      : isKnownSub || isSubCat
+        ? Math.max(3, medAmt * 0.15)
+        : Math.max(1.5, medAmt * 0.05);
+    const consistentAmt = amounts.every((a) => Math.abs(a - medAmt) <= amtTolerance);
+
+    // Compute exact billing interval regularity across consecutive billing cycles
+    const gaps: number[] = [];
+    for (let i = 1; i < list.length; i++) {
+      const d1 = new Date(list[i - 1].date).getTime();
+      const d2 = new Date(list[i].date).getTime();
+      const g = Math.round((d2 - d1) / (86400 * 1000));
+      if (g > 0) gaps.push(g);
+    }
+
+    if (gaps.length === 0 && ov?.status !== 'active') continue;
+
+    const medGap = computeMedian(gaps);
+    const maxGapDev = gaps.length > 0 ? Math.max(...gaps.map((g) => Math.abs(g - medGap))) : 0;
+
+    let detectedCadence: 'weekly' | 'biweekly' | 'monthly' | 'annual' | null = null;
+    if (medGap >= 25 && medGap <= 36 && maxGapDev <= 8) {
+      detectedCadence = 'monthly';
+    } else if (medGap >= 12 && medGap <= 16 && maxGapDev <= 4) {
+      detectedCadence = 'biweekly';
+    } else if (medGap >= 6 && medGap <= 8 && maxGapDev <= 2 && (isKnownSub || isSubCat || list.length >= 4)) {
+      detectedCadence = 'weekly';
+    } else if (medGap >= 345 && medGap <= 385 && maxGapDev <= 15) {
+      detectedCadence = 'annual';
+    }
+
+    // Recency guard: ignore stale cancelled charges (unless annual or explicitly active)
+    const daysSinceLast = Math.round((todayMs - new Date(latest.date).getTime()) / (86400 * 1000));
+    const maxStaleDays =
+      detectedCadence === 'weekly'
+        ? 24
+        : detectedCadence === 'biweekly'
+          ? 38
+          : detectedCadence === 'annual'
+            ? 400
+            : 70;
+    const isRecent = daysSinceLast <= maxStaleDays;
+
+    const meetsUnknownThreshold = list.length >= 3 && consistentAmt && detectedCadence !== null && isRecent;
+    const meetsKnownThreshold = (isKnownSub || isSubCat) && list.length >= 2 && consistentAmt && detectedCadence !== null && isRecent;
+
+    const looksRecurring = ov?.status === 'active' || meetsKnownThreshold || meetsUnknownThreshold;
     if (!looksRecurring) continue;
 
     seenLower.add(lower);
-    const latest = list[list.length - 1];
 
     if (ov?.status === 'dismissed') {
       dismissed.push({
@@ -1548,13 +1651,7 @@ export function computeRecurringSubscriptions() {
     const cadence: 'weekly' | 'biweekly' | 'monthly' | 'annual' =
       ov?.cadence === 'weekly' || ov?.cadence === 'biweekly' || ov?.cadence === 'annual' || ov?.cadence === 'monthly'
         ? ov.cadence
-        : avgGapDays <= 9
-          ? 'weekly'
-          : avgGapDays <= 18
-            ? 'biweekly'
-            : avgGapDays >= 300
-              ? 'annual'
-              : 'monthly';
+        : detectedCadence || 'monthly';
 
     const latestAmt = ov?.custom_amount ?? latest.amount;
     const monthlyMult = cadence === 'weekly' ? 52 / 12 : cadence === 'biweekly' ? 26 / 12 : cadence === 'annual' ? 1 / 12 : 1;
@@ -1571,23 +1668,30 @@ export function computeRecurringSubscriptions() {
     const nextIso = nextDate.toISOString().slice(0, 10);
     const daysUntilNext = Math.max(0, Math.round((nextDate.getTime() - todayMs) / (86400 * 1000)));
 
-    // Price creep detection
+    // Price creep detection (only when amount genuinely increased vs earliest charge on same cadence)
     const earliestAmt = list[0].amount;
     let priceChange: RecurringEntry['priceChange'] = null;
-    if (list.length >= 2 && latestAmt > earliestAmt + 0.49) {
+    if (list.length >= 2 && latestAmt > earliestAmt + 0.49 && !isUtility) {
       const delta = Number((latestAmt - earliestAmt).toFixed(2));
       const pct = Number(((delta / Math.max(0.01, earliestAmt)) * 100).toFixed(1));
-      priceChange = {
-        previousAmount: earliestAmt,
-        delta,
-        pctIncrease: pct,
-        annualImpact: Number((delta * monthlyMult * 12).toFixed(2)),
-      };
+      if (pct <= 100) {
+        priceChange = {
+          previousAmount: earliestAmt,
+          delta,
+          pctIncrease: pct,
+          annualImpact: Number((delta * monthlyMult * 12).toFixed(2)),
+        };
+      }
     }
+
+    const detectionReason =
+      ov?.status === 'active'
+        ? 'Confirmed recurring by you'
+        : `${list.length} ${cadence} charges (~${Math.round(medGap)}d apart)${isKnownSub ? ' · Known subscription/bill' : ''}`;
 
     subscriptions.push({
       storeName,
-      category: ov?.category || latest.category,
+      category: ov?.category || (isKnownSub && latest.category === 'Uncategorized' ? 'Subscriptions' : latest.category),
       cadence,
       latestAmount: latestAmt,
       monthlyCost,
@@ -1602,8 +1706,10 @@ export function computeRecurringSubscriptions() {
       accountColor: latest.account_color,
       source: 'detected',
       notes: ov?.notes ?? null,
+      detectionReason,
+      confidence: isKnownSub || list.length >= 3 ? 'high' : 'medium',
       priceChange,
-      history: list.map((x) => ({ date: x.date, amount: x.amount })).reverse(),
+      history: list.map((x) => ({ date: x.date, amount: x.amount, rawName: x.raw_name })).reverse(),
     });
   }
 
@@ -1644,6 +1750,8 @@ export function computeRecurringSubscriptions() {
       accountColor: acct?.color || '#6366f1',
       source: 'manual',
       notes: ov.notes ?? null,
+      detectionReason: 'Added manually by you',
+      confidence: 'high',
       priceChange: null,
       history: [],
     });
@@ -1738,16 +1846,87 @@ export function computeCreditScoreHub() {
   }
 
   // Chronological chart points (deduped by date, averaged if multiple bureaus on same date)
+  const chronological = [...scores].reverse();
   const byDate = new Map<string, number[]>();
-  for (const s of [...scores].reverse()) {
+  const historyByBureau: Record<
+    string,
+    Array<{ id: string; date: string; score: number; model: string; source: string | null }>
+  > = { Experian: [], TransUnion: [], Equifax: [] };
+
+  const companyGroups = new Map<
+    string,
+    {
+      key: string;
+      name: string;
+      bureau: string;
+      model: string;
+      history: Array<{ id: string; date: string; score: number; model: string; source: string | null }>;
+    }
+  >();
+
+  for (const s of chronological) {
     const arr = byDate.get(s.recorded_date) || [];
     arr.push(s.score);
     byDate.set(s.recorded_date, arr);
+
+    if (!historyByBureau[s.bureau]) historyByBureau[s.bureau] = [];
+    historyByBureau[s.bureau].push({
+      id: s.id,
+      date: s.recorded_date,
+      score: s.score,
+      model: s.model,
+      source: s.source,
+    });
+
+    const compName = (s.source && s.source.trim()) || s.bureau;
+    const compKey = `${compName.toLowerCase()}::${s.bureau.toLowerCase()}`;
+    const existing = companyGroups.get(compKey) || {
+      key: compKey,
+      name: compName,
+      bureau: s.bureau,
+      model: s.model,
+      history: [],
+    };
+    existing.model = s.model;
+    existing.history.push({
+      id: s.id,
+      date: s.recorded_date,
+      score: s.score,
+      model: s.model,
+      source: s.source,
+    });
+    companyGroups.set(compKey, existing);
   }
+
   const history = Array.from(byDate.entries()).map(([date, vals]) => ({
     date,
     score: Math.round(vals.reduce((a, b) => a + b, 0) / vals.length),
   }));
+
+  const companies = Array.from(companyGroups.values())
+    .map((g) => {
+      const first = g.history[0];
+      const latest = g.history[g.history.length - 1];
+      const prev = g.history.length >= 2 ? g.history[g.history.length - 2] : null;
+      const allVals = g.history.map((h) => h.score);
+      return {
+        key: g.key,
+        name: g.name,
+        bureau: g.bureau,
+        model: g.model,
+        latestScore: latest.score,
+        latestDate: latest.date,
+        firstScore: first.score,
+        firstDate: first.date,
+        deltaFromFirst: latest.score - first.score,
+        deltaFromPrev: prev ? latest.score - prev.score : null,
+        high: Math.max(...allVals),
+        low: Math.min(...allVals),
+        count: g.history.length,
+        history: g.history,
+      };
+    })
+    .sort((a, b) => b.latestDate.localeCompare(a.latestDate));
 
   return {
     averageScore,
@@ -1755,6 +1934,8 @@ export function computeCreditScoreHub() {
     latestByBureau,
     scores,
     history,
+    historyByBureau,
+    companies,
     overallUtilization: debt.overallUtilization,
     totalCreditLimit: debt.totalCreditLimit,
     creditCardDebt: debt.creditCardDebt,
