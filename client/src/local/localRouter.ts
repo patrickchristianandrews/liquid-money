@@ -44,6 +44,20 @@ import {
   saveCycleTargets,
 } from '../../../server/engines/cyclesAndPlans';
 import {
+  calculateStandardMonthlyPI,
+  computeCashflowHub,
+  computeMortgageHub,
+  computeRetirementHub,
+  deleteIncomeSource,
+  deleteMortgage,
+  deleteRetirementPlan,
+  monthsBetweenNowAndMaturity,
+  simulateMortgageAmortization,
+  upsertIncomeSource,
+  upsertMortgage,
+  upsertRetirementPlan,
+} from '../../../server/engines/wealthAndCashflow';
+import {
   compositeFuzzyScore,
   findPotentialDuplicates,
   findStoreMergeSuggestions,
@@ -214,6 +228,9 @@ function buildEncryptedBackupPayload() {
     spendingCycles: db.prepare('SELECT * FROM spending_cycles').all(),
     billReminders: db.prepare('SELECT * FROM bill_reminders').all(),
     netWorthSnapshots: db.prepare('SELECT * FROM net_worth_snapshots').all(),
+    retirementPlans: db.prepare('SELECT * FROM retirement_plans').all(),
+    mortgages: db.prepare('SELECT * FROM mortgages').all(),
+    incomeSources: db.prepare('SELECT * FROM income_sources').all(),
   };
 }
 
@@ -384,7 +401,8 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
         DELETE FROM transactions; DELETE FROM accounts; DELETE FROM merchant_aliases;
         DELETE FROM budgets; DELETE FROM sinking_funds; DELETE FROM recurring_overrides;
         DELETE FROM credit_scores; DELETE FROM spending_cycles; DELETE FROM bill_reminders;
-        DELETE FROM net_worth_snapshots;
+        DELETE FROM net_worth_snapshots; DELETE FROM retirement_plans; DELETE FROM mortgages;
+        DELETE FROM income_sources;
       `);
       const insAcct = db.prepare(`
         INSERT INTO accounts (id, external_id, provider, institution, name, mask, type, subtype, color, balance, credit_limit, apr, min_payment, statement_day, due_day, rewards_json, currency, is_liability, last_synced, created_at)
@@ -423,6 +441,38 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
       const insSnap = db.prepare('INSERT INTO net_worth_snapshots (id, snapshot_date, total_assets, total_liabilities, net_worth, credit_card_debt, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
       for (const s of restored.netWorthSnapshots || []) {
         insSnap.run(s.id, s.snapshot_date, Number(s.total_assets || 0), Number(s.total_liabilities || 0), Number(s.net_worth || 0), Number(s.credit_card_debt || 0), s.created_at || now);
+      }
+      const insAlias = db.prepare('INSERT INTO merchant_aliases (id, pattern, canonical_name, default_category, created_at) VALUES (?, ?, ?, ?, ?)');
+      for (const al of restored.merchantAliases || []) {
+        insAlias.run(al.id, al.pattern, al.canonical_name, al.default_category ?? null, al.created_at || now);
+      }
+      const insRec = db.prepare('INSERT INTO recurring_overrides (store_name, status, cadence, custom_amount, billing_day, account_id, category, notes, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+      for (const ro of restored.recurringOverrides || []) {
+        insRec.run(ro.store_name, ro.status || 'active', ro.cadence || 'monthly', ro.custom_amount ?? null, ro.billing_day ?? null, ro.account_id ?? null, ro.category ?? null, ro.notes ?? null, ro.updated_at || now);
+      }
+      const insCs = db.prepare('INSERT INTO credit_scores (id, score, bureau, model, source, recorded_date, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+      for (const cs of restored.creditScores || []) {
+        insCs.run(cs.id, Number(cs.score || 0), cs.bureau || 'Experian', cs.model || 'FICO 8', cs.source ?? null, cs.recorded_date || now.slice(0, 10), cs.notes ?? null, cs.created_at || now);
+      }
+      const insCyc = db.prepare('INSERT INTO spending_cycles (id, name, mode, start_day, anchor_date, length_days, is_active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+      for (const cy of restored.spendingCycles || []) {
+        insCyc.run(cy.id, cy.name, cy.mode || 'monthly_day', cy.start_day ?? 1, cy.anchor_date ?? null, cy.length_days ?? 30, Number(cy.is_active || 0), cy.created_at || now);
+      }
+      const insBill = db.prepare('INSERT INTO bill_reminders (id, name, amount, due_day, due_date, cadence, category, account_id, autopay, remind_days_before, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+      for (const br of restored.billReminders || []) {
+        insBill.run(br.id, br.name, Number(br.amount || 0), br.due_day ?? null, br.due_date ?? null, br.cadence || 'monthly', br.category || 'Bills & Utilities', br.account_id ?? null, Number(br.autopay || 0), Number(br.remind_days_before || 5), br.notes ?? null, br.created_at || now);
+      }
+      const insRet = db.prepare('INSERT INTO retirement_plans (id, account_id, name, account_type, institution, balance, monthly_contribution, employer_match_monthly, employer_match_pct, annual_salary, expected_return_pct, annual_irs_limit, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+      for (const rp of restored.retirementPlans || []) {
+        insRet.run(rp.id, rp.account_id ?? null, rp.name, rp.account_type || '401k', rp.institution ?? null, Number(rp.balance || 0), Number(rp.monthly_contribution || 0), Number(rp.employer_match_monthly || 0), Number(rp.employer_match_pct || 0), Number(rp.annual_salary || 0), Number(rp.expected_return_pct ?? 7), rp.annual_irs_limit ?? null, rp.notes ?? null, rp.created_at || now, rp.updated_at || now);
+      }
+      const insMtg = db.prepare('INSERT INTO mortgages (id, account_id, property_account_id, name, lender, home_value, original_balance, balance, interest_rate, maturity_date, term_months, monthly_pi, monthly_tax_escrow, monthly_insurance, monthly_pmi_hoa, due_day, extra_monthly_principal, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+      for (const m of restored.mortgages || []) {
+        insMtg.run(m.id, m.account_id ?? null, m.property_account_id ?? null, m.name, m.lender ?? null, Number(m.home_value || 0), Number(m.original_balance || 0), Number(m.balance || 0), Number(m.interest_rate || 6.5), m.maturity_date ?? null, Number(m.term_months || 360), Number(m.monthly_pi || 0), Number(m.monthly_tax_escrow || 0), Number(m.monthly_insurance || 0), Number(m.monthly_pmi_hoa || 0), Number(m.due_day || 1), Number(m.extra_monthly_principal || 0), m.notes ?? null, m.created_at || now, m.updated_at || now);
+      }
+      const insInc = db.prepare('INSERT INTO income_sources (id, name, source_type, amount, cadence, account_id, tax_tag, next_pay_date, active, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+      for (const inc of restored.incomeSources || []) {
+        insInc.run(inc.id, inc.name, inc.source_type || 'w2', Number(inc.amount || 0), inc.cadence || 'monthly', inc.account_id ?? null, inc.tax_tag ?? null, inc.next_pay_date ?? null, Number(inc.active ?? 1), inc.notes ?? null, inc.created_at || now, inc.updated_at || now);
       }
       db.exec('COMMIT');
     } catch (e) {
@@ -530,15 +580,17 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
   if (method === 'POST' && pathname === '/reminders') {
     const name = String(body.name || '').trim();
     const amount = Math.abs(Number(body.amount || 0));
-    if (!name || amount <= 0) throw new Error('Bill name and positive amount are required.');
-    const cadence = body.cadence === 'once' ? 'once' : 'monthly';
+    if (!name || !Number.isFinite(amount) || amount <= 0) throw new Error('Bill name and positive amount are required.');
+    const allowedCadences = new Set(['monthly', 'weekly', 'biweekly', 'quarterly', 'annual', 'once']);
+    const rawCad = String(body.cadence || 'monthly').toLowerCase();
+    const cadence = allowedCadences.has(rawCad) ? rawCad : 'monthly';
     const id = `bill-${uuid().slice(0, 10)}`;
     db.prepare(`
       INSERT INTO bill_reminders (id, name, amount, due_day, due_date, cadence, category, account_id, autopay, remind_days_before, notes, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id, name, Number(amount.toFixed(2)),
-      cadence === 'monthly' ? Math.max(1, Math.min(31, Math.round(Number(body.due_day || 1)))) : null,
+      cadence !== 'once' ? Math.max(1, Math.min(31, Math.round(Number(body.due_day || 1)))) : null,
       cadence === 'once' ? String(body.due_date || new Date().toISOString().slice(0, 10)) : null,
       cadence, String(body.category || 'Bills & Utilities'),
       body.account_id ? String(body.account_id) : null,
@@ -547,12 +599,38 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
     );
     return finalize({ ok: true, id }) as Promise<T>;
   }
+  if (method === 'PATCH' && pathname.startsWith('/reminders/')) {
+    const id = decodeURIComponent(pathname.slice('/reminders/'.length));
+    const existing = db.prepare('SELECT * FROM bill_reminders WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    if (!existing) throw new Error('Bill reminder not found.');
+    const allowedCadences = new Set(['monthly', 'weekly', 'biweekly', 'quarterly', 'annual', 'once']);
+    const rawCad = body.cadence !== undefined ? String(body.cadence).toLowerCase() : String(existing.cadence || 'monthly');
+    const cadence = allowedCadences.has(rawCad) ? rawCad : 'monthly';
+    const amount = body.amount !== undefined ? Math.abs(Number(body.amount)) : Number(existing.amount || 0);
+    if (!Number.isFinite(amount) || amount <= 0) throw new Error('Positive bill amount is required.');
+    db.prepare(`
+      UPDATE bill_reminders
+      SET name = ?, amount = ?, due_day = ?, due_date = ?, cadence = ?, category = ?, autopay = ?, notes = ?
+      WHERE id = ?
+    `).run(
+      body.name !== undefined ? String(body.name).trim() || String(existing.name) : String(existing.name),
+      Number(amount.toFixed(2)),
+      body.due_day !== undefined ? Math.max(1, Math.min(31, Math.round(Number(body.due_day || 1)))) : existing.due_day,
+      body.due_date !== undefined ? (body.due_date ? String(body.due_date) : null) : existing.due_date,
+      cadence,
+      body.category !== undefined ? String(body.category) : String(existing.category || 'Bills & Utilities'),
+      body.autopay !== undefined ? (body.autopay ? 1 : 0) : Number(existing.autopay || 0),
+      body.notes !== undefined ? (body.notes ? String(body.notes) : null) : existing.notes,
+      id
+    );
+    return finalize({ ok: true }) as Promise<T>;
+  }
   if (method === 'POST' && pathname === '/reminders/toggle-paid') {
     toggleBillReminderPaid(String(body.billKey || ''), String(body.periodKey || ''), Boolean(body.paid));
     return finalize({ ok: true }) as Promise<T>;
   }
   if (method === 'DELETE' && pathname.startsWith('/reminders/')) {
-    db.prepare('DELETE FROM bill_reminders WHERE id = ?').run(pathname.slice('/reminders/'.length));
+    db.prepare('DELETE FROM bill_reminders WHERE id = ?').run(decodeURIComponent(pathname.slice('/reminders/'.length)));
     return finalize({ ok: true }) as Promise<T>;
   }
 
@@ -1792,6 +1870,7 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
           DELETE FROM transactions; DELETE FROM accounts; DELETE FROM merchant_aliases;
           DELETE FROM budgets; DELETE FROM sinking_funds; DELETE FROM recurring_overrides;
           DELETE FROM credit_scores; DELETE FROM net_worth_snapshots; DELETE FROM bill_reminders;
+          DELETE FROM retirement_plans; DELETE FROM mortgages; DELETE FROM income_sources;
         `);
       } else {
         db.exec(`
@@ -1800,7 +1879,7 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
           DELETE FROM amazon_orders WHERE source = 'demo';
           DELETE FROM transactions WHERE id LIKE 'demo-tx-%' OR account_id IN ('acct-chase-sapphire','acct-amex-gold','acct-capone-savor','acct-citi-custom','acct-auto-loan','acct-chase-checking','acct-marcus-hysa','acct-fidelity-brokerage','acct-vanguard-401k');
           DELETE FROM accounts WHERE provider = 'demo' OR id IN ('acct-auto-loan','acct-fidelity-brokerage','acct-vanguard-401k');
-          DELETE FROM budgets WHERE id LIKE 'bgt-%';
+          DELETE FROM budgets WHERE id IN ('bgt-1','bgt-2','bgt-3','bgt-4','bgt-5','bgt-6');
           DELETE FROM sinking_funds WHERE id IN ('sf-tech','sf-travel','sf-home');
           DELETE FROM credit_scores WHERE id LIKE 'cs-demo-%';
           DELETE FROM net_worth_snapshots WHERE id LIKE 'snap-demo-%';
@@ -1813,6 +1892,174 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
     }
     logAudit(mode === 'all' ? 'VAULT_CLEARED_ALL' : 'DEMO_DATA_CLEARED', `Cleared (${mode})`);
     return finalize({ ok: true, mode }) as Promise<T>;
+  }
+
+  // ---------- RETIREMENT & INVESTMENTS (401k, IRA, HSA, Brokerage) ----------
+  if (method === 'GET' && pathname === '/retirement') {
+    return computeRetirementHub() as T;
+  }
+  if (method === 'POST' && pathname === '/retirement') {
+    const saved = upsertRetirementPlan({
+      accountId: body.accountId ? String(body.accountId) : null,
+      name: String(body.name || '').trim(),
+      accountType: body.accountType ? String(body.accountType) : '401k',
+      institution: body.institution ? String(body.institution) : undefined,
+      balance: Number(body.balance || 0),
+      monthlyContribution: Number(body.monthlyContribution || 0),
+      employerMatchMonthly: Number(body.employerMatchMonthly || 0),
+      employerMatchPct: Number(body.employerMatchPct || 0),
+      annualSalary: Number(body.annualSalary || 0),
+      expectedReturnPct: body.expectedReturnPct !== undefined ? Number(body.expectedReturnPct) : 7.0,
+      annualIrsLimit: body.annualIrsLimit != null && body.annualIrsLimit !== '' ? Number(body.annualIrsLimit) : null,
+      notes: body.notes ? String(body.notes) : undefined,
+      syncAccount: body.syncAccount !== false,
+    });
+    return finalize({ ok: true, ...saved }) as Promise<T>;
+  }
+  if (method === 'PATCH' && pathname.startsWith('/retirement/')) {
+    const id = decodeURIComponent(pathname.slice('/retirement/'.length));
+    const saved = upsertRetirementPlan({
+      id,
+      ...(body.accountId !== undefined ? { accountId: body.accountId ? String(body.accountId) : null } : {}),
+      ...(body.name !== undefined ? { name: String(body.name).trim() } : {}),
+      ...(body.accountType !== undefined ? { accountType: String(body.accountType) } : {}),
+      ...(body.institution !== undefined ? { institution: String(body.institution) } : {}),
+      ...(body.balance !== undefined ? { balance: Number(body.balance) } : {}),
+      ...(body.monthlyContribution !== undefined ? { monthlyContribution: Number(body.monthlyContribution) } : {}),
+      ...(body.employerMatchMonthly !== undefined ? { employerMatchMonthly: Number(body.employerMatchMonthly) } : {}),
+      ...(body.employerMatchPct !== undefined ? { employerMatchPct: Number(body.employerMatchPct) } : {}),
+      ...(body.annualSalary !== undefined ? { annualSalary: Number(body.annualSalary) } : {}),
+      ...(body.expectedReturnPct !== undefined && body.expectedReturnPct !== '' ? { expectedReturnPct: Number(body.expectedReturnPct) } : {}),
+      ...(body.annualIrsLimit !== undefined ? { annualIrsLimit: body.annualIrsLimit != null && body.annualIrsLimit !== '' ? Number(body.annualIrsLimit) : null } : {}),
+      ...(body.notes !== undefined ? { notes: body.notes ? String(body.notes) : null } : {}),
+      ...(body.syncAccount !== undefined ? { syncAccount: Boolean(body.syncAccount) } : {}),
+    });
+    return finalize({ ok: true, ...saved }) as Promise<T>;
+  }
+  if (method === 'DELETE' && pathname.startsWith('/retirement/')) {
+    deleteRetirementPlan(decodeURIComponent(pathname.slice('/retirement/'.length)));
+    return finalize({ ok: true }) as Promise<T>;
+  }
+
+  // ---------- MORTGAGES & EXTRA PRINCIPAL AMORTIZATION ----------
+  if (method === 'GET' && pathname === '/mortgages') {
+    return computeMortgageHub() as T;
+  }
+  if (method === 'POST' && pathname === '/mortgages/simulate') {
+    const balance = Math.max(0, Number(body.balance || 0));
+    const interestRatePct = Math.max(0, Number(body.interestRate || 0));
+    const rawPI = Number(body.monthlyPI || 0);
+    const remMonths = monthsBetweenNowAndMaturity(body.maturityDate ? String(body.maturityDate) : null, Number(body.termMonths || 360));
+    const monthlyPI = rawPI > 0 ? rawPI : calculateStandardMonthlyPI(balance, interestRatePct, remMonths);
+    const baseline = simulateMortgageAmortization({
+      balance,
+      interestRatePct,
+      monthlyPI,
+      extraMonthlyPrincipal: 0,
+    });
+    const accelerated = simulateMortgageAmortization({
+      balance,
+      interestRatePct,
+      monthlyPI,
+      extraMonthlyPrincipal: Number(body.extraMonthlyPrincipal || 0),
+      extraAnnualLumpSum: Number(body.extraAnnualLumpSum || 0),
+      oneTimeLumpSum: Number(body.oneTimeLumpSum || 0),
+    });
+    return {
+      baseline,
+      accelerated,
+      monthsSaved: Math.max(0, baseline.monthsToPayoff - accelerated.monthsToPayoff),
+      yearsSaved: Math.round(Math.max(0, (baseline.monthsToPayoff - accelerated.monthsToPayoff) / 12) * 100) / 100,
+      interestSaved: Math.round(Math.max(0, baseline.totalInterestPaid - accelerated.totalInterestPaid) * 100) / 100,
+    } as T;
+  }
+  if (method === 'POST' && pathname === '/mortgages') {
+    const saved = upsertMortgage({
+      name: String(body.name || 'Home Mortgage').trim(),
+      lender: body.lender ? String(body.lender) : undefined,
+      homeValue: Number(body.homeValue || 0),
+      originalBalance: Number(body.originalBalance || 0),
+      balance: Number(body.balance || 0),
+      interestRate: Number(body.interestRate || 0),
+      maturityDate: body.maturityDate ? String(body.maturityDate) : null,
+      termMonths: body.termMonths ? Number(body.termMonths) : 360,
+      monthlyPI: Number(body.monthlyPI || 0),
+      monthlyTaxEscrow: Number(body.monthlyTaxEscrow || 0),
+      monthlyInsurance: Number(body.monthlyInsurance || 0),
+      monthlyPmiHoa: Number(body.monthlyPmiHoa || 0),
+      dueDay: body.dueDay ? Number(body.dueDay) : 1,
+      extraMonthlyPrincipal: Number(body.extraMonthlyPrincipal || 0),
+      notes: body.notes ? String(body.notes) : undefined,
+      syncAccounts: body.syncAccounts !== false,
+    });
+    return finalize({ ok: true, ...saved }) as Promise<T>;
+  }
+  if (method === 'PATCH' && pathname.startsWith('/mortgages/')) {
+    const id = decodeURIComponent(pathname.slice('/mortgages/'.length));
+    const saved = upsertMortgage({
+      id,
+      ...(body.name !== undefined ? { name: String(body.name).trim() } : {}),
+      ...(body.lender !== undefined ? { lender: String(body.lender) } : {}),
+      ...(body.homeValue !== undefined ? { homeValue: Number(body.homeValue) } : {}),
+      ...(body.originalBalance !== undefined ? { originalBalance: Number(body.originalBalance) } : {}),
+      ...(body.balance !== undefined ? { balance: Number(body.balance) } : {}),
+      ...(body.interestRate !== undefined ? { interestRate: Number(body.interestRate) } : {}),
+      ...(body.maturityDate !== undefined ? { maturityDate: body.maturityDate ? String(body.maturityDate) : null } : {}),
+      ...(body.termMonths !== undefined ? { termMonths: Number(body.termMonths) } : {}),
+      ...(body.monthlyPI !== undefined ? { monthlyPI: Number(body.monthlyPI) } : {}),
+      ...(body.monthlyTaxEscrow !== undefined ? { monthlyTaxEscrow: Number(body.monthlyTaxEscrow) } : {}),
+      ...(body.monthlyInsurance !== undefined ? { monthlyInsurance: Number(body.monthlyInsurance) } : {}),
+      ...(body.monthlyPmiHoa !== undefined ? { monthlyPmiHoa: Number(body.monthlyPmiHoa) } : {}),
+      ...(body.dueDay !== undefined ? { dueDay: Number(body.dueDay) } : {}),
+      ...(body.extraMonthlyPrincipal !== undefined ? { extraMonthlyPrincipal: Number(body.extraMonthlyPrincipal) } : {}),
+      ...(body.notes !== undefined ? { notes: body.notes ? String(body.notes) : null } : {}),
+      ...(body.syncAccounts !== undefined ? { syncAccounts: Boolean(body.syncAccounts) } : {}),
+    });
+    return finalize({ ok: true, ...saved }) as Promise<T>;
+  }
+  if (method === 'DELETE' && pathname.startsWith('/mortgages/')) {
+    deleteMortgage(decodeURIComponent(pathname.slice('/mortgages/'.length)));
+    return finalize({ ok: true }) as Promise<T>;
+  }
+
+  // ---------- BILLS, INCOME & SPEND-VS-INCOMING CASHFLOW ----------
+  if (method === 'GET' && pathname === '/cashflow') {
+    return computeCashflowHub() as T;
+  }
+  if (method === 'POST' && pathname === '/income-sources') {
+    const saved = upsertIncomeSource({
+      name: String(body.name || '').trim(),
+      sourceType: body.sourceType ? String(body.sourceType) : 'w2',
+      amount: Number(body.amount || 0),
+      cadence: body.cadence ? String(body.cadence) : 'monthly',
+      accountId: body.accountId ? String(body.accountId) : null,
+      taxTag: body.taxTag ? String(body.taxTag) : null,
+      nextPayDate: body.nextPayDate ? String(body.nextPayDate) : null,
+      active: body.active !== false,
+      notes: body.notes ? String(body.notes) : undefined,
+      logImmediateTransaction: Boolean(body.logImmediateTransaction),
+    });
+    return finalize({ ok: true, ...saved }) as Promise<T>;
+  }
+  if (method === 'PATCH' && pathname.startsWith('/income-sources/')) {
+    const id = decodeURIComponent(pathname.slice('/income-sources/'.length));
+    const saved = upsertIncomeSource({
+      id,
+      ...(body.name !== undefined ? { name: String(body.name).trim() } : {}),
+      ...(body.sourceType !== undefined ? { sourceType: String(body.sourceType) } : {}),
+      ...(body.amount !== undefined ? { amount: Number(body.amount) } : {}),
+      ...(body.cadence !== undefined ? { cadence: String(body.cadence) } : {}),
+      ...(body.accountId !== undefined ? { accountId: body.accountId ? String(body.accountId) : null } : {}),
+      ...(body.taxTag !== undefined ? { taxTag: body.taxTag ? String(body.taxTag) : null } : {}),
+      ...(body.nextPayDate !== undefined ? { nextPayDate: body.nextPayDate ? String(body.nextPayDate) : null } : {}),
+      ...(body.active !== undefined ? { active: Boolean(body.active) } : {}),
+      ...(body.notes !== undefined ? { notes: body.notes ? String(body.notes) : null } : {}),
+    });
+    return finalize({ ok: true, ...saved }) as Promise<T>;
+  }
+  if (method === 'DELETE' && pathname.startsWith('/income-sources/')) {
+    deleteIncomeSource(decodeURIComponent(pathname.slice('/income-sources/'.length)));
+    return finalize({ ok: true }) as Promise<T>;
   }
 
   throw new Error(`Unsupported local route: ${method} ${pathname}`);

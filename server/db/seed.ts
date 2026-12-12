@@ -43,6 +43,11 @@ export function seedDemoData(resetExisting = false): {
       DELETE FROM budgets;
       DELETE FROM sinking_funds;
       DELETE FROM credit_scores;
+      DELETE FROM bill_reminders;
+      DELETE FROM recurring_overrides;
+      DELETE FROM retirement_plans;
+      DELETE FROM mortgages;
+      DELETE FROM income_sources;
     `);
   }
 

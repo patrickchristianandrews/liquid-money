@@ -17,6 +17,10 @@ import {
   RefreshCw,
   Trash2,
   X,
+  Home,
+  PiggyBank,
+  Scale,
+  Users,
 } from 'lucide-react';
 import { api } from '../api';
 import { fmtMoney, type OverviewResponse } from '../types';
@@ -262,6 +266,65 @@ export const OverviewView: React.FC<Props> = ({
           </div>
         </div>
       )}
+
+      {/* v2.0 Money Hub — 1-Tap Quick Access for Phone & Desktop */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 165px), 1fr))',
+          gap: 10,
+          marginBottom: 16,
+        }}
+      >
+        <button
+          type="button"
+          className="card clickable-block"
+          style={{ textAlign: 'left', padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}
+          onClick={() => onNavigate('cashflow')}
+        >
+          <Scale size={18} color="#10b981" style={{ flexShrink: 0 }} />
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 13 }}>Paychecks &amp; Bills</div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Spend vs. Incoming</div>
+          </div>
+        </button>
+        <button
+          type="button"
+          className="card clickable-block"
+          style={{ textAlign: 'left', padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}
+          onClick={() => onNavigate('mortgage')}
+        >
+          <Home size={18} color="#6366f1" style={{ flexShrink: 0 }} />
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 13 }}>Mortgage &amp; Home</div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>P&amp;I, Escrow &amp; Payoff</div>
+          </div>
+        </button>
+        <button
+          type="button"
+          className="card clickable-block"
+          style={{ textAlign: 'left', padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}
+          onClick={() => onNavigate('retirement')}
+        >
+          <PiggyBank size={18} color="#06b6d4" style={{ flexShrink: 0 }} />
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 13 }}>401(k) &amp; Savings</div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Match &amp; 2026 Limits</div>
+          </div>
+        </button>
+        <button
+          type="button"
+          className="card clickable-block"
+          style={{ textAlign: 'left', padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}
+          onClick={() => onNavigate('family')}
+        >
+          <Users size={18} color="#a855f7" style={{ flexShrink: 0 }} />
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 13 }}>Family / Partner</div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Private or Joint Vault</div>
+          </div>
+        </button>
+      </div>
 
       {/* Active Custom Spending Cycle Bar — Projected Income, Cycle Spend & Spend Left (/day) */}
       {cycleAnalytics && (() => {

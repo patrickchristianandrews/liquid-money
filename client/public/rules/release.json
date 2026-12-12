@@ -1,11 +1,12 @@
 {
-  "appVersion": "1.8.1",
-  "rulesVersion": "2026.1",
-  "releasedAt": "2026-12-06",
+  "appVersion": "2.0.0",
+  "rulesVersion": "2026.2",
+  "releasedAt": "2026-12-12",
   "highlights": [
-    "Track Credit Scores Over Time for the Same Company/Bureau with per-company progress charts, point-change badges, and 1-tap inline quick-log popups",
-    "Much more accurate Recurring Charges & Subscriptions detector (excludes everyday coffee/gas/groceries/retail/same-day duplicates, checks strict cadence regularity & recency, and adds inline Edit + Not-a-Subscription controls)",
-    "Clickable Detail Popups across Overview KPI & Cycle blocks, Accounts, Categories, Stores, Credit Bureaus, and Recurring Subscriptions/Bills",
-    "100% Private On-Device Multi-Page PDF Bank Statement Upload + Unified 1-Screen Account Setup"
+    "401(k), IRA, HSA & Retirement Hub with monthly contributions, employer match, official 2026 IRS contribution limits ($24,500 401k / $7,500 IRA / $4,400–$8,750 HSA), and 5Y–30Y compound growth projections",
+    "Full Mortgage & Payoff Center with Principal & Interest + Escrow Taxes + Insurance + PMI/HOA breakdown, month-by-month interest vs. principal schedule, estimated payoff date, and interactive Extra Principal savings calculator",
+    "Income, Bills & Spend-vs-Incoming Cashflow Hub with 1-tap Rent, Utilities, Car Payment & Insurance presets, income from any source (W-2, tips, 1099, side hustle, rental), and monthly surplus & savings rate tracking",
+    "Family, Partner & Roommate Vaults — create private isolated vaults or shared household vaults right inside the app",
+    "Hardened through a 3-seat Review Council (UX, Finance Math & Static-PWA Reliability)"
   ]
 }

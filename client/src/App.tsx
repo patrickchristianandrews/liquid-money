@@ -11,6 +11,7 @@ import {
   Menu,
   X,
   Download,
+  Users,
 } from 'lucide-react';
 import { api, setCsrfToken, setUnauthorizedHandler } from './api';
 import type { AuthStatus, OverviewResponse } from './types';
@@ -33,12 +34,16 @@ import { TransferPlanAdvisorView } from './components/TransferPlanAdvisorView';
 import { CreditScoreView } from './components/CreditScoreView';
 import { TaxReportsView } from './components/TaxReportsView';
 import { ShareInstallView } from './components/ShareInstallView';
+import { FamilyVaultsView } from './components/FamilyVaultsView';
+import { RetirementView } from './components/RetirementView';
+import { MortgageView } from './components/MortgageView';
+import { CashflowView } from './components/CashflowView';
 
 type Pillar = 'overview' | 'transactions' | 'receipts' | 'budgets' | 'credit' | 'vault';
 type TxSubTab = 'ledger' | 'stores' | 'fuzzy' | 'tax';
-type BudgetSubTab = 'afford' | 'cycles' | 'recurring' | 'budgets';
-type CreditSubTab = 'debt' | 'advisor' | 'optimizer' | 'scores' | 'networth';
-type VaultSubTab = 'connect' | 'security' | 'share';
+type BudgetSubTab = 'cashflow' | 'afford' | 'cycles' | 'recurring' | 'budgets';
+type CreditSubTab = 'debt' | 'mortgage' | 'retirement' | 'advisor' | 'optimizer' | 'scores' | 'networth';
+type VaultSubTab = 'connect' | 'family' | 'security' | 'share';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -92,7 +97,7 @@ export default function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [pillar, setPillar] = useState<Pillar>('overview');
   const [txSub, setTxSub] = useState<TxSubTab>('ledger');
-  const [budgetSub, setBudgetSub] = useState<BudgetSubTab>('afford');
+  const [budgetSub, setBudgetSub] = useState<BudgetSubTab>('cashflow');
   const [creditSub, setCreditSub] = useState<CreditSubTab>('debt');
   const [vaultSub, setVaultSub] = useState<VaultSubTab>('connect');
   const [includeIsolated, setIncludeIsolated] = useState(false);
@@ -332,6 +337,26 @@ export default function App() {
       setVaultSub('security');
       return;
     }
+    if (target === 'family') {
+      setPillar('vault');
+      setVaultSub('family');
+      return;
+    }
+    if (target === 'cashflow' || target === 'income' || target === 'bills') {
+      setPillar('budgets');
+      setBudgetSub('cashflow');
+      return;
+    }
+    if (target === 'mortgage') {
+      setPillar('credit');
+      setCreditSub('mortgage');
+      return;
+    }
+    if (target === 'retirement' || target === '401k') {
+      setPillar('credit');
+      setCreditSub('retirement');
+      return;
+    }
     if (target === 'share') {
       setPillar('vault');
       setVaultSub('share');
@@ -461,6 +486,18 @@ export default function App() {
           </nav>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              style={{ justifyContent: 'center', width: '100%' }}
+              onClick={() => {
+                setPillar('vault');
+                setVaultSub('family');
+                setMobileMenuOpen(false);
+              }}
+            >
+              <Users size={14} /> Family / Partner Vaults
+            </button>
             {installPrompt && (
               <button
                 type="button"
@@ -559,11 +596,18 @@ export default function App() {
               {/* PILLAR 3: RECEIPTS (Amazon & Multi-Retailer) */}
               {pillar === 'receipts' && <AmazonView onDataChanged={loadOverview} />}
 
-              {/* PILLAR 4: BUDGETS & PLANS (Can I Afford This? | Spending Cycles | Recurring | Budgets & Funds) */}
+              {/* PILLAR 4: BUDGETS & PLANS (Income & Cashflow | Can I Afford This? | Spending Cycles | Recurring | Budgets & Funds) */}
               {pillar === 'budgets' && (
                 <div>
                   <div style={{ marginBottom: 18 }}>
-                    <div className="segmented" style={{ flexWrap: 'wrap' }}>
+                    <div className="segmented">
+                      <button
+                        type="button"
+                        className={budgetSub === 'cashflow' ? 'active' : ''}
+                        onClick={() => setBudgetSub('cashflow')}
+                      >
+                        Income, Bills &amp; Cashflow
+                      </button>
                       <button
                         type="button"
                         className={budgetSub === 'afford' ? 'active' : ''}
@@ -583,17 +627,18 @@ export default function App() {
                         className={budgetSub === 'recurring' ? 'active' : ''}
                         onClick={() => setBudgetSub('recurring')}
                       >
-                        Bills &amp; Recurring
+                        Subscriptions &amp; Reminders
                       </button>
                       <button
                         type="button"
                         className={budgetSub === 'budgets' ? 'active' : ''}
                         onClick={() => setBudgetSub('budgets')}
                       >
-                        Budgets & Sinking Funds
+                        Budgets &amp; Sinking Funds
                       </button>
                     </div>
                   </div>
+                  {budgetSub === 'cashflow' && <CashflowView onDataChanged={loadOverview} />}
                   {budgetSub === 'afford' && (
                     <AffordabilityPlannerView
                       accounts={overview.netWorth.accounts}
@@ -616,27 +661,41 @@ export default function App() {
               {pillar === 'credit' && (
                 <div>
                   <div style={{ marginBottom: 18 }}>
-                    <div className="segmented" style={{ flexWrap: 'wrap' }}>
+                    <div className="segmented">
                       <button
                         type="button"
                         className={creditSub === 'debt' ? 'active' : ''}
                         onClick={() => setCreditSub('debt')}
                       >
-                        Debt & Payoff
+                        Debt &amp; Payoff
+                      </button>
+                      <button
+                        type="button"
+                        className={creditSub === 'mortgage' ? 'active' : ''}
+                        onClick={() => setCreditSub('mortgage')}
+                      >
+                        Mortgage &amp; Payoff
+                      </button>
+                      <button
+                        type="button"
+                        className={creditSub === 'retirement' ? 'active' : ''}
+                        onClick={() => setCreditSub('retirement')}
+                      >
+                        401(k) &amp; Retirement
                       </button>
                       <button
                         type="button"
                         className={creditSub === 'advisor' ? 'active' : ''}
                         onClick={() => setCreditSub('advisor')}
                       >
-                        BT & Plan Advisor
+                        BT &amp; Plan Advisor
                       </button>
                       <button
                         type="button"
                         className={creditSub === 'optimizer' ? 'active' : ''}
                         onClick={() => setCreditSub('optimizer')}
                       >
-                        Rewards, Cycles & 0% Promos
+                        Rewards &amp; 0% Promos
                       </button>
                       <button
                         type="button"
@@ -655,6 +714,8 @@ export default function App() {
                     </div>
                   </div>
                   {creditSub === 'debt' && <DebtView />}
+                  {creditSub === 'mortgage' && <MortgageView onDataChanged={loadOverview} />}
+                  {creditSub === 'retirement' && <RetirementView onDataChanged={loadOverview} />}
                   {creditSub === 'advisor' && (
                     <TransferPlanAdvisorView
                       onDataChanged={loadOverview}
@@ -675,7 +736,7 @@ export default function App() {
                 </div>
               )}
 
-              {/* PILLAR 6: VAULT & SHARE (Connect | Security & Backups | Phone App & Share) */}
+              {/* PILLAR 6: VAULT & SHARE (Connect | Family/Partner Vaults | Security & Backups | Phone App & Share) */}
               {pillar === 'vault' && (
                 <div>
                   <div style={{ marginBottom: 18 }}>
@@ -689,17 +750,24 @@ export default function App() {
                       </button>
                       <button
                         type="button"
+                        className={vaultSub === 'family' ? 'active' : ''}
+                        onClick={() => setVaultSub('family')}
+                      >
+                        Family &amp; Partner Vaults
+                      </button>
+                      <button
+                        type="button"
                         className={vaultSub === 'security' ? 'active' : ''}
                         onClick={() => setVaultSub('security')}
                       >
-                        Security & Backups
+                        Security &amp; Backups
                       </button>
                       <button
                         type="button"
                         className={vaultSub === 'share' ? 'active' : ''}
                         onClick={() => setVaultSub('share')}
                       >
-                        Phone App & Share
+                        Phone App &amp; Share
                       </button>
                     </div>
                   </div>
@@ -708,6 +776,13 @@ export default function App() {
                       accounts={overview.netWorth.accounts}
                       onDataChanged={loadOverview}
                       onNavigate={navigateTo}
+                    />
+                  )}
+                  {vaultSub === 'family' && (
+                    <FamilyVaultsView
+                      auth={auth}
+                      onLock={handleLock}
+                      onVaultCreatedAndSwitched={checkAuth}
                     />
                   )}
                   {vaultSub === 'security' && (
@@ -741,11 +816,11 @@ export default function App() {
         </button>
         <button type="button" className={pillar === 'budgets' ? 'active' : ''} onClick={() => setPillar('budgets')}>
           <PiggyBank size={19} />
-          <span>Budgets</span>
+          <span>Cashflow</span>
         </button>
         <button type="button" className={pillar === 'credit' ? 'active' : ''} onClick={() => setPillar('credit')}>
           <CreditCard size={19} />
-          <span>Credit</span>
+          <span>Wealth</span>
         </button>
       </nav>
     </div>

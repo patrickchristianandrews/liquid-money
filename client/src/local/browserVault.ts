@@ -307,7 +307,6 @@ function initSchema(db: BrowserDatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_tx_store ON transactions(store_name);
     CREATE INDEX IF NOT EXISTS idx_tx_account ON transactions(account_id);
     CREATE INDEX IF NOT EXISTS idx_tx_isolated ON transactions(is_isolated);
-    CREATE INDEX IF NOT EXISTS idx_tx_tax ON transactions(tax_tag);
 
     CREATE TABLE IF NOT EXISTS amazon_orders (
       order_id TEXT PRIMARY KEY,
@@ -437,6 +436,62 @@ function initSchema(db: BrowserDatabaseSync): void {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS retirement_plans (
+      id TEXT PRIMARY KEY,
+      account_id TEXT,
+      name TEXT NOT NULL,
+      account_type TEXT NOT NULL DEFAULT '401k',
+      institution TEXT,
+      balance REAL NOT NULL DEFAULT 0,
+      monthly_contribution REAL NOT NULL DEFAULT 0,
+      employer_match_monthly REAL NOT NULL DEFAULT 0,
+      employer_match_pct REAL NOT NULL DEFAULT 0,
+      annual_salary REAL NOT NULL DEFAULT 0,
+      expected_return_pct REAL NOT NULL DEFAULT 7.0,
+      annual_irs_limit REAL,
+      notes TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS mortgages (
+      id TEXT PRIMARY KEY,
+      account_id TEXT,
+      property_account_id TEXT,
+      name TEXT NOT NULL,
+      lender TEXT,
+      home_value REAL NOT NULL DEFAULT 0,
+      original_balance REAL NOT NULL DEFAULT 0,
+      balance REAL NOT NULL DEFAULT 0,
+      interest_rate REAL NOT NULL DEFAULT 6.5,
+      maturity_date TEXT,
+      term_months INTEGER NOT NULL DEFAULT 360,
+      monthly_pi REAL NOT NULL DEFAULT 0,
+      monthly_tax_escrow REAL NOT NULL DEFAULT 0,
+      monthly_insurance REAL NOT NULL DEFAULT 0,
+      monthly_pmi_hoa REAL NOT NULL DEFAULT 0,
+      due_day INTEGER NOT NULL DEFAULT 1,
+      extra_monthly_principal REAL NOT NULL DEFAULT 0,
+      notes TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS income_sources (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      source_type TEXT NOT NULL DEFAULT 'w2',
+      amount REAL NOT NULL DEFAULT 0,
+      cadence TEXT NOT NULL DEFAULT 'monthly',
+      account_id TEXT,
+      tax_tag TEXT,
+      next_pay_date TEXT,
+      active INTEGER NOT NULL DEFAULT 1,
+      notes TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS audit_log (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       event TEXT NOT NULL,
@@ -444,6 +499,28 @@ function initSchema(db: BrowserDatabaseSync): void {
       created_at TEXT NOT NULL
     );
   `);
+
+  // Safe additive migrations for pre-existing IndexedDB vaults (mirrors server/db/database.ts)
+  const safeAlter = (sql: string) => {
+    try {
+      db.exec(sql);
+    } catch {
+      // Column already exists
+    }
+  };
+  safeAlter('ALTER TABLE accounts ADD COLUMN statement_day INTEGER');
+  safeAlter('ALTER TABLE accounts ADD COLUMN due_day INTEGER');
+  safeAlter('ALTER TABLE accounts ADD COLUMN rewards_json TEXT');
+  safeAlter('ALTER TABLE transactions ADD COLUMN plan_promo_end TEXT');
+  safeAlter('ALTER TABLE transactions ADD COLUMN sinking_fund_id TEXT');
+  safeAlter('ALTER TABLE transactions ADD COLUMN tax_tag TEXT');
+  safeAlter("ALTER TABLE amazon_orders ADD COLUMN retailer TEXT NOT NULL DEFAULT 'Amazon'");
+  safeAlter('ALTER TABLE passkeys ADD COLUMN device_token_hash TEXT');
+  safeAlter('ALTER TABLE passkeys ADD COLUMN wrapped_key TEXT');
+  safeAlter('ALTER TABLE transactions ADD COLUMN is_ungrouped INTEGER NOT NULL DEFAULT 0');
+  safeAlter('ALTER TABLE transactions ADD COLUMN previous_store_name TEXT');
+  safeAlter('ALTER TABLE transactions ADD COLUMN plan_intent TEXT');
+  safeAlter('CREATE INDEX IF NOT EXISTS idx_tx_tax ON transactions(tax_tag)');
 }
 
 interface ActiveVaultSession {
@@ -507,31 +584,40 @@ export function logAudit(event: string, detail?: string): void {
   }
 }
 
+let persistQueue: Promise<void> = Promise.resolve();
+
 export async function persistActiveVault(force = false): Promise<void> {
-  if (!activeSession) return;
-  if (!force && !activeSession.db.isDirty()) return;
+  const run = async () => {
+    if (!activeSession) return;
+    if (!force && !activeSession.db.isDirty()) return;
 
-  const existing = await idbGetVault(activeSession.username);
-  const bytes = activeSession.db.exportBytes();
-  const { ivB64, ciphertextB64 } = await encryptBytes(activeSession.key, bytes);
-  const verifierEnc = await encryptBytes(
-    activeSession.key,
-    new TextEncoder().encode(`liquid-money-ok:${activeSession.username}`)
-  );
+    // Clear dirty flag BEFORE async awaits so any concurrent write during encryption re-marks dirty
+    const snapSession = activeSession;
+    const bytes = snapSession.db.exportBytes();
+    snapSession.db.markClean();
 
-  await idbPutVault({
-    username: activeSession.username,
-    displayName: activeSession.displayName,
-    saltB64: toB64(activeSession.salt),
-    ivB64,
-    ciphertextB64,
-    verifierB64: JSON.stringify(verifierEnc),
-    passkeys: existing?.passkeys || [],
-    createdAt: activeSession.createdAt,
-    updatedAt: new Date().toISOString(),
-  });
-  activeSession.db.markClean();
-  await saveSessionResume(activeSession);
+    const existing = await idbGetVault(snapSession.username);
+    const { ivB64, ciphertextB64 } = await encryptBytes(snapSession.key, bytes);
+    const verifierEnc = await encryptBytes(
+      snapSession.key,
+      new TextEncoder().encode(`liquid-money-ok:${snapSession.username}`)
+    );
+
+    await idbPutVault({
+      username: snapSession.username,
+      displayName: snapSession.displayName,
+      saltB64: toB64(snapSession.salt),
+      ivB64,
+      ciphertextB64,
+      verifierB64: JSON.stringify(verifierEnc),
+      passkeys: existing?.passkeys || [],
+      createdAt: snapSession.createdAt,
+      updatedAt: new Date().toISOString(),
+    });
+    await saveSessionResume(snapSession);
+  };
+  persistQueue = persistQueue.then(run, run);
+  return persistQueue;
 }
 
 export async function getBrowserAuthStatus() {
@@ -639,33 +725,9 @@ export async function unlockBrowserVault(username: string, passphrase: string) {
   const salt = fromB64(rec.saltB64);
   const key = await deriveAesKey(passphrase, salt);
 
+  let dbBytes: Uint8Array;
   try {
-    const dbBytes = await decryptBytes(key, rec.ivB64, rec.ciphertextB64);
-    const SQL = await getSqlJs();
-    const rawDb = new SQL.Database(dbBytes);
-    const db = new BrowserDatabaseSync(rawDb);
-    initSchema(db);
-
-    failedAttempts = 0;
-    lockoutUntil = 0;
-    if (activeSession) activeSession.db.close();
-    const autoLockRow = db.prepare("SELECT value FROM vault_meta WHERE key = 'auto_lock_minutes'").get() as
-      | { value: string }
-      | undefined;
-
-    activeSession = {
-      username: rec.username,
-      displayName: rec.displayName,
-      salt,
-      key,
-      db,
-      createdAt: rec.createdAt,
-      lastActivity: Date.now(),
-      autoLockMinutes: Number(autoLockRow?.value || 30),
-    };
-    logAudit('VAULT_UNLOCKED', 'Unlocked on-device encrypted vault');
-    await persistActiveVault(true);
-    return { username: rec.username, displayName: rec.displayName, csrfToken: 'local-browser-vault' };
+    dbBytes = await decryptBytes(key, rec.ivB64, rec.ciphertextB64);
   } catch {
     failedAttempts += 1;
     if (failedAttempts >= 5) {
@@ -673,6 +735,32 @@ export async function unlockBrowserVault(username: string, passphrase: string) {
     }
     throw new Error('Incorrect passphrase.');
   }
+
+  const SQL = await getSqlJs();
+  const rawDb = new SQL.Database(dbBytes);
+  const db = new BrowserDatabaseSync(rawDb);
+  initSchema(db);
+
+  failedAttempts = 0;
+  lockoutUntil = 0;
+  if (activeSession) activeSession.db.close();
+  const autoLockRow = db.prepare("SELECT value FROM vault_meta WHERE key = 'auto_lock_minutes'").get() as
+    | { value: string }
+    | undefined;
+
+  activeSession = {
+    username: rec.username,
+    displayName: rec.displayName,
+    salt,
+    key,
+    db,
+    createdAt: rec.createdAt,
+    lastActivity: Date.now(),
+    autoLockMinutes: Number(autoLockRow?.value || 30),
+  };
+  logAudit('VAULT_UNLOCKED', 'Unlocked on-device encrypted vault');
+  await persistActiveVault(true);
+  return { username: rec.username, displayName: rec.displayName, csrfToken: 'local-browser-vault' };
 }
 
 export function lockBrowserVault(): void {

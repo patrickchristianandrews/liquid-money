@@ -289,6 +289,62 @@ function initSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS retirement_plans (
+      id TEXT PRIMARY KEY,
+      account_id TEXT,
+      name TEXT NOT NULL,
+      account_type TEXT NOT NULL DEFAULT '401k',
+      institution TEXT,
+      balance REAL NOT NULL DEFAULT 0,
+      monthly_contribution REAL NOT NULL DEFAULT 0,
+      employer_match_monthly REAL NOT NULL DEFAULT 0,
+      employer_match_pct REAL NOT NULL DEFAULT 0,
+      annual_salary REAL NOT NULL DEFAULT 0,
+      expected_return_pct REAL NOT NULL DEFAULT 7.0,
+      annual_irs_limit REAL,
+      notes TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS mortgages (
+      id TEXT PRIMARY KEY,
+      account_id TEXT,
+      property_account_id TEXT,
+      name TEXT NOT NULL,
+      lender TEXT,
+      home_value REAL NOT NULL DEFAULT 0,
+      original_balance REAL NOT NULL DEFAULT 0,
+      balance REAL NOT NULL DEFAULT 0,
+      interest_rate REAL NOT NULL DEFAULT 6.5,
+      maturity_date TEXT,
+      term_months INTEGER NOT NULL DEFAULT 360,
+      monthly_pi REAL NOT NULL DEFAULT 0,
+      monthly_tax_escrow REAL NOT NULL DEFAULT 0,
+      monthly_insurance REAL NOT NULL DEFAULT 0,
+      monthly_pmi_hoa REAL NOT NULL DEFAULT 0,
+      due_day INTEGER NOT NULL DEFAULT 1,
+      extra_monthly_principal REAL NOT NULL DEFAULT 0,
+      notes TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS income_sources (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      source_type TEXT NOT NULL DEFAULT 'w2',
+      amount REAL NOT NULL DEFAULT 0,
+      cadence TEXT NOT NULL DEFAULT 'monthly',
+      account_id TEXT,
+      tax_tag TEXT,
+      next_pay_date TEXT,
+      active INTEGER NOT NULL DEFAULT 1,
+      notes TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS audit_log (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       event TEXT NOT NULL,
