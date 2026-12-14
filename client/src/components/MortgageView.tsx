@@ -35,12 +35,16 @@ interface AnnualRow {
 
 interface SimResult {
   negativeAmortization: boolean;
+  paidOff?: boolean;
   monthsToPayoff: number;
   yearsToPayoff: number;
-  payoffDate: string;
+  payoffDate: string | null;
   totalInterestPaid: number;
   totalPrincipalPaid: number;
   totalPaid: number;
+  totalPmiPaid: number;
+  pmiDropOffDate: string | null;
+  pmiRequest80Date: string | null;
   next24Months: ScheduleRow[];
   annualSchedule: AnnualRow[];
   balanceCurve: Array<{ monthIndex: number; date: string; balance: number }>;
@@ -61,6 +65,7 @@ interface MortgageItem {
   monthlyPI: number;
   monthlyTaxEscrow: number;
   monthlyInsurance: number;
+  monthlyPmi: number;
   monthlyPmiHoa: number;
   monthlyEscrowTotal: number;
   totalMonthlyPayment: number;
@@ -75,6 +80,7 @@ interface MortgageItem {
     interest: number;
     taxEscrow: number;
     insurance: number;
+    pmi: number;
     pmiHoa: number;
     principalPctOfPI: number;
     interestPctOfPI: number;
@@ -88,6 +94,7 @@ interface MortgageItem {
     monthsSaved: number;
     yearsSaved: number;
     interestSaved: number;
+    pmiSaved: number;
   };
 }
 
@@ -112,6 +119,7 @@ interface SimComparison {
   monthsSaved: number;
   yearsSaved: number;
   interestSaved: number;
+  pmiSaved?: number;
 }
 
 const LENDER_PRESETS = [
@@ -127,9 +135,10 @@ const LENDER_PRESETS = [
   'Local Credit Union / Other',
 ];
 
-function formatPayoffYm(ym: string): string {
-  const m = ym?.match(/^(\d{4})-(\d{2})$/);
-  if (!m) return ym || '—';
+function formatPayoffYm(ym: string | null | undefined): string {
+  if (!ym) return 'Does not pay off';
+  const m = ym.match(/^(\d{4})-(\d{2})$/);
+  if (!m) return ym;
   const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, 1));
   return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
 }
@@ -175,6 +184,7 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
   const [fMonthlyPI, setFMonthlyPI] = useState('');
   const [fTaxEscrow, setFTaxEscrow] = useState('');
   const [fInsurance, setFInsurance] = useState('');
+  const [fPmi, setFPmi] = useState('');
   const [fPmiHoa, setFPmiHoa] = useState('');
   const [fDueDay, setFDueDay] = useState('1');
   const [fExtraMonthly, setFExtraMonthly] = useState('0');
@@ -209,6 +219,7 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
 
   // Sync calculator default when switching mortgages
   useEffect(() => {
+    setConfirmDeleteId(null);
     if (!active) {
       setSim(null);
       return;
@@ -231,6 +242,8 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
             balance: active.balance,
             interestRate: active.interestRate,
             monthlyPI: active.monthlyPI,
+            homeValue: active.homeValue,
+            monthlyPmi: active.monthlyPmi || 0,
             extraMonthlyPrincipal: Math.max(0, Number(calcExtraMonthly) || 0),
             extraAnnualLumpSum: Math.max(0, Number(calcExtraAnnual) || 0),
             oneTimeLumpSum: Math.max(0, Number(calcOneTime) || 0),
@@ -247,7 +260,7 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [active?.id, active?.balance, active?.interestRate, active?.monthlyPI, calcExtraMonthly, calcExtraAnnual, calcOneTime]);
+  }, [active?.id, active?.balance, active?.interestRate, active?.monthlyPI, active?.homeValue, active?.monthlyPmi, calcExtraMonthly, calcExtraAnnual, calcOneTime]);
 
   const openAdd = () => {
     setEditingId(null);
@@ -263,6 +276,7 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
     setFMonthlyPI('');
     setFTaxEscrow('');
     setFInsurance('');
+    setFPmi('');
     setFPmiHoa('');
     setFDueDay('1');
     setFExtraMonthly('0');
@@ -290,6 +304,7 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
     setFMonthlyPI(Math.abs(m.monthlyPI - m.computedStandardPI) < 0.05 ? '' : String(m.monthlyPI));
     setFTaxEscrow(String(m.monthlyTaxEscrow || ''));
     setFInsurance(String(m.monthlyInsurance || ''));
+    setFPmi(String(m.monthlyPmi || ''));
     setFPmiHoa(String(m.monthlyPmiHoa || ''));
     setFDueDay(String(m.due_day || 1));
     setFExtraMonthly(String(m.extraMonthlyPrincipal || 0));
@@ -314,6 +329,7 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
         monthlyPI: fMonthlyPI.trim() ? Number(fMonthlyPI) : 0,
         monthlyTaxEscrow: Number(fTaxEscrow || 0),
         monthlyInsurance: Number(fInsurance || 0),
+        monthlyPmi: Number(fPmi || 0),
         monthlyPmiHoa: Number(fPmiHoa || 0),
         dueDay: Number(fDueDay || 1),
         extraMonthlyPrincipal: Number(fExtraMonthly || 0),
@@ -352,10 +368,14 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
       setConfirmDeleteId(id);
       return;
     }
-    await api(`/mortgages/${id}`, { method: 'DELETE' });
-    setConfirmDeleteId(null);
-    await load();
-    onDataChanged?.();
+    try {
+      await api(`/mortgages/${id}`, { method: 'DELETE' });
+      setConfirmDeleteId(null);
+      await load();
+      onDataChanged?.();
+    } catch (err) {
+      setError((err as Error).message);
+    }
   };
 
   if (loading && !data) {
@@ -379,7 +399,7 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
             <Home size={20} color="var(--accent)" /> Mortgage &amp; Payoff Center
           </h2>
           <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
-            Full P&amp;I + Escrow breakdown, exact monthly principal vs. interest split, estimated payoff date &amp; extra-principal savings calculator.
+            Full monthly payment breakdown (loan + taxes + insurance), monthly principal vs. interest split, payoff date &amp; extra-payment calculator.
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -406,7 +426,7 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
       {!active ? (
         <div className="panel" style={{ textAlign: 'center', padding: '32px 16px' }}>
           <Home size={32} color="var(--accent)" style={{ marginBottom: 8 }} />
-          <h3 style={{ margin: '0 0 6px' }}>Add Your Mortgage to Unlock PITI &amp; Payoff Insights</h3>
+          <h3 style={{ margin: '0 0 6px' }}>Add Your Mortgage to Unlock Full Payment &amp; Payoff Insights</h3>
           <p className="muted" style={{ maxWidth: 460, margin: '0 auto 14px', fontSize: 13 }}>
             Enter your balance, interest rate, maturity date, and escrow (taxes &amp; insurance) to see exactly how much goes to interest vs. principal every month — and how much extra principal saves you!
           </p>
@@ -490,13 +510,14 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
               className="kpi-card clickable-block"
               onClick={() =>
                 setPopup({
-                  title: 'Full Monthly Mortgage Payment (PITI)',
+                  title: 'Full Monthly Mortgage Payment',
                   subtitle: `Due on the ${active.due_day}${active.due_day === 1 ? 'st' : active.due_day === 2 ? 'nd' : active.due_day === 3 ? 'rd' : 'th'} of each month`,
                   rows: [
                     { label: 'Loan Payment (Principal & Interest)', value: fmtMoney(active.monthlyPI) },
                     { label: 'Property Taxes (Escrow)', value: fmtMoney(active.monthlyTaxEscrow) },
                     { label: 'Homeowners Insurance', value: fmtMoney(active.monthlyInsurance) },
-                    { label: 'PMI / HOA / Other Escrow', value: fmtMoney(active.monthlyPmiHoa) },
+                    ...(active.monthlyPmi > 0 ? [{ label: 'PMI (Drops at 78% LTV)', value: fmtMoney(active.monthlyPmi), tone: 'var(--amber)' }] : []),
+                    ...(active.monthlyPmiHoa > 0 ? [{ label: 'HOA / Other Escrow', value: fmtMoney(active.monthlyPmiHoa) }] : []),
                     { label: 'Total Monthly Payment', value: fmtMoney(active.totalMonthlyPayment), tone: 'var(--accent)' },
                     ...(active.extraMonthlyPrincipal > 0
                       ? [{ label: 'Saved Extra Principal / mo', value: `+${fmtMoney(active.extraMonthlyPrincipal)}`, tone: 'var(--green)' }]
@@ -578,7 +599,8 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
                 { label: 'Interest', val: active.breakdownThisMonth.interest, color: '#ef4444' },
                 { label: 'Property Taxes', val: active.monthlyTaxEscrow, color: '#f59e0b' },
                 { label: 'Home Insurance', val: active.monthlyInsurance, color: '#3b82f6' },
-                { label: 'PMI / HOA', val: active.monthlyPmiHoa, color: '#a855f7' },
+                { label: 'PMI (Drops at 78% LTV)', val: active.monthlyPmi || 0, color: '#ec4899' },
+                { label: 'HOA / Other', val: active.monthlyPmiHoa, color: '#a855f7' },
               ]
                 .filter((seg) => seg.val > 0)
                 .map((seg) => {
@@ -588,6 +610,7 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
                       active.breakdownThisMonth.interest +
                       active.monthlyTaxEscrow +
                       active.monthlyInsurance +
+                      (active.monthlyPmi || 0) +
                       active.monthlyPmiHoa
                   );
                   const pct = (seg.val / barTotal) * 100;
@@ -606,7 +629,8 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
                 { label: 'Loan Interest', val: active.breakdownThisMonth.interest, color: '#ef4444' },
                 { label: 'Escrow Taxes', val: active.monthlyTaxEscrow, color: '#f59e0b' },
                 { label: 'Home Insurance', val: active.monthlyInsurance, color: '#3b82f6' },
-                { label: 'PMI / HOA', val: active.monthlyPmiHoa, color: '#a855f7' },
+                ...((active.monthlyPmi || 0) > 0 ? [{ label: 'PMI', val: active.monthlyPmi, color: '#ec4899' }] : []),
+                ...(active.monthlyPmiHoa > 0 ? [{ label: 'HOA / Other', val: active.monthlyPmiHoa, color: '#a855f7' }] : []),
               ].map((item) => (
                 <div
                   key={item.label}
@@ -674,7 +698,7 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
                   setCalcExtraAnnual(String(Math.round(active.monthlyPI)));
                 }}
               >
-                +1 Extra P&amp;I / Year ({fmtMoney(active.monthlyPI)})
+                +1 Extra Loan Payment / Year ({fmtMoney(active.monthlyPI)})
               </button>
               <button
                 type="button"
@@ -731,12 +755,16 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
               <>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10, marginBottom: 14 }}>
                   <div style={{ padding: 12, borderRadius: 10, background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.35)' }}>
-                    <div className="muted" style={{ fontSize: 11 }}>Total Interest Saved</div>
+                    <div className="muted" style={{ fontSize: 11 }}>
+                      {(activeSim.pmiSaved || 0) > 0 ? 'Interest + PMI Saved' : 'Total Interest Saved'}
+                    </div>
                     <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--green)' }}>
-                      {simBusy ? '…' : fmtMoney(activeSim.interestSaved)}
+                      {simBusy ? '…' : fmtMoney(activeSim.interestSaved + (activeSim.pmiSaved || 0))}
                     </div>
                     <div className="muted" style={{ fontSize: 11 }}>
-                      vs. {fmtMoney(activeSim.baseline.totalInterestPaid)} standard
+                      {(activeSim.pmiSaved || 0) > 0
+                        ? `Interest ${fmtMoney(activeSim.interestSaved)} + PMI ${fmtMoney(activeSim.pmiSaved || 0)}`
+                        : `vs. ${fmtMoney(activeSim.baseline.totalInterestPaid)} standard`}
                     </div>
                   </div>
                   <div style={{ padding: 12, borderRadius: 10, background: 'rgba(6,182,212,0.1)', border: '1px solid rgba(6,182,212,0.35)' }}>
@@ -759,21 +787,40 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
                   </div>
                 </div>
 
+                {/* Statutory PMI Drop-Off Milestone Banner */}
+                {(active.monthlyPmi || 0) > 0 && active.homeValue > 0 && activeSim.accelerated.pmiDropOffDate && (
+                  <div
+                    style={{
+                      padding: '9px 12px',
+                      borderRadius: 9,
+                      background: 'rgba(236,72,153,0.1)',
+                      border: '1px solid rgba(236,72,153,0.35)',
+                      fontSize: 12,
+                      marginBottom: 12,
+                    }}
+                  >
+                    <strong>PMI Drop-Off Tracker:</strong> At your selected payment, you reach <strong>20% equity (80% LTV)</strong> (can request PMI removal) in{' '}
+                    <strong>{formatPayoffYm(activeSim.accelerated.pmiRequest80Date || activeSim.accelerated.pmiDropOffDate)}</strong> and automatic{' '}
+                    <strong>22% equity (78% LTV)</strong> drop-off in <strong>{formatPayoffYm(activeSim.accelerated.pmiDropOffDate)}</strong> — freeing{' '}
+                    <strong>{fmtMoney(active.monthlyPmi)}/mo</strong>!
+                  </div>
+                )}
+
                 {/* Original vs Accelerated SVG Curve */}
                 {activeSim.baseline.balanceCurve.length > 1 && (
                   <div style={{ width: '100%', overflowX: 'auto' }}>
-                    <svg viewBox="0 0 640 175" style={{ width: '100%', height: 175, display: 'block' }}>
+                    <svg viewBox="0 0 640 190" style={{ width: '100%', height: 'auto', minHeight: 150, display: 'block' }}>
                       {[0.25, 0.5, 0.75, 1].map((frac) => (
                         <g key={frac}>
                           <line
-                            x1="56"
+                            x1="60"
                             x2="625"
-                            y1={145 - frac * 120}
-                            y2={145 - frac * 120}
+                            y1={150 - frac * 124}
+                            y2={150 - frac * 124}
                             stroke="rgba(148,163,184,0.14)"
                             strokeDasharray="3 3"
                           />
-                          <text x="50" y={149 - frac * 120} textAnchor="end" fontSize="12" fill="var(--text-muted)">
+                          <text x="54" y={155 - frac * 124} textAnchor="end" fontSize="14" fill="var(--text-muted)">
                             ${Math.round((maxCurveBal * frac) / 1000)}k
                           </text>
                         </g>
@@ -786,8 +833,8 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
                         strokeDasharray="5 4"
                         points={activeSim.baseline.balanceCurve
                           .map((pt) => {
-                            const x = 56 + (pt.monthIndex / maxCurveMonths) * 569;
-                            const y = 145 - (pt.balance / maxCurveBal) * 120;
+                            const x = 60 + (pt.monthIndex / maxCurveMonths) * 565;
+                            const y = 150 - (pt.balance / maxCurveBal) * 124;
                             return `${x.toFixed(1)},${y.toFixed(1)}`;
                           })
                           .join(' ')}
@@ -799,25 +846,25 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
                         strokeWidth="2.8"
                         points={activeSim.accelerated.balanceCurve
                           .map((pt) => {
-                            const x = 56 + (pt.monthIndex / maxCurveMonths) * 569;
-                            const y = 145 - (pt.balance / maxCurveBal) * 120;
+                            const x = 60 + (pt.monthIndex / maxCurveMonths) * 565;
+                            const y = 150 - (pt.balance / maxCurveBal) * 124;
                             return `${x.toFixed(1)},${y.toFixed(1)}`;
                           })
                           .join(' ')}
                       />
-                      <text x="56" y="166" fontSize="12" fill="var(--text-muted)">Today</text>
-                      {activeSim.monthsSaved > 0 && activeSim.accelerated.monthsToPayoff / maxCurveMonths < 0.82 && (
+                      <text x="60" y="176" fontSize="14" fill="var(--text-muted)">Today</text>
+                      {activeSim.monthsSaved > 0 && activeSim.accelerated.monthsToPayoff / maxCurveMonths < 0.8 && (
                         <text
-                          x={56 + (activeSim.accelerated.monthsToPayoff / maxCurveMonths) * 569}
-                          y="166"
+                          x={60 + (activeSim.accelerated.monthsToPayoff / maxCurveMonths) * 565}
+                          y="176"
                           textAnchor="middle"
-                          fontSize="12"
+                          fontSize="14"
                           fill="#10b981"
                         >
                           {formatPayoffYm(activeSim.accelerated.payoffDate)}
                         </text>
                       )}
-                      <text x="625" y="166" textAnchor="end" fontSize="12" fill="var(--text-muted)">
+                      <text x="625" y="176" textAnchor="end" fontSize="14" fill="var(--text-muted)">
                         {formatPayoffYm(activeSim.baseline.payoffDate)}
                       </text>
                     </svg>
@@ -1103,7 +1150,19 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
                   </div>
                   <div className="form-grid">
                     <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-                      PMI / HOA / Other ($/mo)
+                      PMI Insurance ($/mo — auto drops at 78% LTV)
+                      <input
+                        className="input"
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        placeholder="0"
+                        value={fPmi}
+                        onChange={(e) => setFPmi(e.target.value)}
+                      />
+                    </label>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                      HOA / Other Escrow ($/mo)
                       <input
                         className="input"
                         type="number"
@@ -1114,6 +1173,8 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
                         onChange={(e) => setFPmiHoa(e.target.value)}
                       />
                     </label>
+                  </div>
+                  <div className="form-grid">
                     <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
                       Monthly Due Day (1–31)
                       <input
@@ -1125,20 +1186,52 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
                         onChange={(e) => setFDueDay(e.target.value)}
                       />
                     </label>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                      Extra Monthly Principal ($ optional)
+                      <input
+                        className="input"
+                        type="number"
+                        step="10"
+                        min="0"
+                        value={fExtraMonthly}
+                        onChange={(e) => setFExtraMonthly(e.target.value)}
+                      />
+                    </label>
                   </div>
-                  <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-                    Extra Monthly Principal ($ optional)
-                    <input
-                      className="input"
-                      type="number"
-                      step="10"
-                      min="0"
-                      value={fExtraMonthly}
-                      onChange={(e) => setFExtraMonthly(e.target.value)}
-                    />
-                  </label>
                 </div>
               )}
+
+              {/* Live Estimated Monthly Payment Preview */}
+              {Number(fBalance) > 0 && (() => {
+                const P = Math.max(0, Number(fBalance) || 0);
+                const r = Math.max(0, Number(fRate) || 0) / 100 / 12;
+                let N = Math.max(1, Number(fTermMonths) || 360);
+                if (fMaturity && /^\d{4}-\d{2}/.test(fMaturity)) {
+                  const nowD = new Date();
+                  const diffM = (Number(fMaturity.slice(0, 4)) - nowD.getFullYear()) * 12 + (Number(fMaturity.slice(5, 7)) - 1 - nowD.getMonth());
+                  if (diffM > 0) N = Math.min(600, diffM);
+                }
+                const calcPI = Number(fMonthlyPI) > 0 ? Number(fMonthlyPI) : r > 0 ? (P * (r * Math.pow(1 + r, N))) / (Math.pow(1 + r, N) - 1) : P / N;
+                const esc = (Number(fTaxEscrow) || 0) + (Number(fInsurance) || 0) + (Number(fPmi) || 0) + (Number(fPmiHoa) || 0);
+                return (
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 10,
+                      background: 'rgba(99,102,241,0.12)',
+                      border: '1px solid rgba(99,102,241,0.35)',
+                      fontSize: 12.5,
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: 6,
+                    }}
+                  >
+                    <span>Loan (P&amp;I): <strong>{fmtMoney(calcPI)}/mo</strong></span>
+                    <span>Total Est. Payment: <strong style={{ color: 'var(--green)' }}>{fmtMoney(calcPI + esc)}/mo</strong></span>
+                  </div>
+                );
+              })()}
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setShowForm(false)}>Cancel</button>

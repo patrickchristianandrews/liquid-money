@@ -812,5 +812,21 @@ tr:hover td {
   .segmented {
     max-width: 100%;
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
   }
+  .segmented::-webkit-scrollbar {
+    display: none;
+  }
+  .hide-mobile {
+    display: none !important;
+  }
+}
+
+.mobile-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 23, 0.65);
+  backdrop-filter: blur(3px);
+  z-index: 85;
 }

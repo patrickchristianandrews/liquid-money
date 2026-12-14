@@ -322,6 +322,7 @@ function initSchema(db: DatabaseSync): void {
       monthly_pi REAL NOT NULL DEFAULT 0,
       monthly_tax_escrow REAL NOT NULL DEFAULT 0,
       monthly_insurance REAL NOT NULL DEFAULT 0,
+      monthly_pmi REAL NOT NULL DEFAULT 0,
       monthly_pmi_hoa REAL NOT NULL DEFAULT 0,
       due_day INTEGER NOT NULL DEFAULT 1,
       extra_monthly_principal REAL NOT NULL DEFAULT 0,
@@ -373,6 +374,7 @@ function initSchema(db: DatabaseSync): void {
   safeAlter('ALTER TABLE transactions ADD COLUMN is_ungrouped INTEGER NOT NULL DEFAULT 0');
   safeAlter('ALTER TABLE transactions ADD COLUMN previous_store_name TEXT');
   safeAlter('ALTER TABLE transactions ADD COLUMN plan_intent TEXT');
+  safeAlter('ALTER TABLE mortgages ADD COLUMN monthly_pmi REAL NOT NULL DEFAULT 0');
 }
 
 export function openVaultDb(dbFile: string): DatabaseSync {

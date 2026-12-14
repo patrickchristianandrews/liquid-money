@@ -171,10 +171,11 @@ function resolveOrCreateOffBankAccount(
     __paypal__: { id: 'acct-paypal', name: 'PayPal', inst: 'PayPal', type: 'depository', subtype: 'p2p', color: '#3b82f6', isLiab: 0 },
     __venmo__: { id: 'acct-venmo', name: 'Venmo', inst: 'Venmo', type: 'depository', subtype: 'p2p', color: '#06b6d4', isLiab: 0 },
     __cashapp__: { id: 'acct-cashapp', name: 'Cash App', inst: 'Cash App', type: 'depository', subtype: 'p2p', color: '#22c55e', isLiab: 0 },
-    __applecash__: { id: 'acct-applecash', name: 'Apple Cash', inst: 'Apple Cash', type: 'depository', subtype: 'p2p', color: '#94a3b8', isLiab: 0 },
+    __applecash__: { id: 'acct-apple-cash', name: 'Apple Cash', inst: 'Apple Cash', type: 'depository', subtype: 'p2p', color: '#94a3b8', isLiab: 0 },
+    __p2p__: { id: 'acct-p2p-wallet', name: 'Peer-to-Peer / Zelle', inst: 'P2P Transfer', type: 'depository', subtype: 'p2p', color: '#0ea5e9', isLiab: 0 },
     __affirm__: { id: 'acct-affirm', name: 'Affirm (BNPL)', inst: 'Affirm', type: 'loan', subtype: 'bnpl', color: '#6366f1', isLiab: 1 },
     __klarna__: { id: 'acct-klarna', name: 'Klarna / Afterpay', inst: 'BNPL Service', type: 'loan', subtype: 'bnpl', color: '#ec4899', isLiab: 1 },
-    __giftcard__: { id: 'acct-giftcard', name: 'Gift Cards & Store Credit', inst: 'Store Credit', type: 'other_asset', subtype: 'gift_card', color: '#f59e0b', isLiab: 0 },
+    __giftcard__: { id: 'acct-gift-cards', name: 'Gift Cards & Store Credit', inst: 'Store Credit', type: 'other_asset', subtype: 'gift_card', color: '#f59e0b', isLiab: 0 },
   };
 
   const preset = PRESETS[rawId];
@@ -258,10 +259,14 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
   const urlObj = new URL(rawPath, 'https://local.liquidmoney');
   const pathname = urlObj.pathname;
   const q = urlObj.searchParams;
-  const body: Record<string, unknown> =
-    typeof options.body === 'string' && options.body.trim()
-      ? (JSON.parse(options.body) as Record<string, unknown>)
-      : {};
+  let body: Record<string, unknown> = {};
+  if (typeof options.body === 'string' && options.body.trim()) {
+    try {
+      body = JSON.parse(options.body) as Record<string, unknown>;
+    } catch {
+      throw new Error('Invalid JSON request body.');
+    }
+  }
 
   // ---------- AUTH ROUTES (PUBLIC) ----------
   if (method === 'GET' && pathname === '/auth/status') {
@@ -363,8 +368,10 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
   }
 
   if (method === 'POST' && pathname === '/security/auto-lock') {
-    setBrowserAutoLockMinutes(Number(body.minutes || 30));
-    return finalize({ ok: true }) as Promise<T>;
+    const raw = body.minutes;
+    const minutes = raw === undefined || raw === null || raw === '' ? 30 : Number(raw);
+    setBrowserAutoLockMinutes(minutes);
+    return finalize({ ok: true, autoLockMinutes: minutes }) as Promise<T>;
   }
 
   if (method === 'POST' && pathname === '/security/sync-settings') {
@@ -446,6 +453,18 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
       for (const al of restored.merchantAliases || []) {
         insAlias.run(al.id, al.pattern, al.canonical_name, al.default_category ?? null, al.created_at || now);
       }
+      const insOrd = db.prepare('INSERT INTO amazon_orders (order_id, retailer, order_date, ship_date, total_amount, subtotal, tax, shipping, payment_last4, status, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+      for (const o of restored.amazonOrders || []) {
+        insOrd.run(o.order_id, o.retailer || 'Amazon', o.order_date, o.ship_date ?? null, Number(o.total_amount || 0), Number(o.subtotal || 0), Number(o.tax || 0), Number(o.shipping || 0), o.payment_last4 ?? null, o.status || 'Delivered', o.source || 'import', o.created_at || now);
+      }
+      const insItem = db.prepare('INSERT INTO amazon_items (id, order_id, asin, title, category, quantity, unit_price, item_total, product_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+      for (const it of restored.amazonItems || []) {
+        insItem.run(it.id, it.order_id, it.asin ?? null, it.title, it.category || 'Shopping', Number(it.quantity || 1), Number(it.unit_price || 0), Number(it.item_total || 0), it.product_url ?? null);
+      }
+      const insMatch = db.prepare('INSERT INTO amazon_matches (id, transaction_id, order_id, confidence, match_type, matched_amount, manual_override, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+      for (const am of restored.amazonMatches || []) {
+        insMatch.run(am.id, am.transaction_id, am.order_id, Number(am.confidence || 0.9), am.match_type || 'auto', Number(am.matched_amount || 0), Number(am.manual_override || 0), am.created_at || now);
+      }
       const insRec = db.prepare('INSERT INTO recurring_overrides (store_name, status, cadence, custom_amount, billing_day, account_id, category, notes, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
       for (const ro of restored.recurringOverrides || []) {
         insRec.run(ro.store_name, ro.status || 'active', ro.cadence || 'monthly', ro.custom_amount ?? null, ro.billing_day ?? null, ro.account_id ?? null, ro.category ?? null, ro.notes ?? null, ro.updated_at || now);
@@ -466,9 +485,9 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
       for (const rp of restored.retirementPlans || []) {
         insRet.run(rp.id, rp.account_id ?? null, rp.name, rp.account_type || '401k', rp.institution ?? null, Number(rp.balance || 0), Number(rp.monthly_contribution || 0), Number(rp.employer_match_monthly || 0), Number(rp.employer_match_pct || 0), Number(rp.annual_salary || 0), Number(rp.expected_return_pct ?? 7), rp.annual_irs_limit ?? null, rp.notes ?? null, rp.created_at || now, rp.updated_at || now);
       }
-      const insMtg = db.prepare('INSERT INTO mortgages (id, account_id, property_account_id, name, lender, home_value, original_balance, balance, interest_rate, maturity_date, term_months, monthly_pi, monthly_tax_escrow, monthly_insurance, monthly_pmi_hoa, due_day, extra_monthly_principal, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+      const insMtg = db.prepare('INSERT INTO mortgages (id, account_id, property_account_id, name, lender, home_value, original_balance, balance, interest_rate, maturity_date, term_months, monthly_pi, monthly_tax_escrow, monthly_insurance, monthly_pmi, monthly_pmi_hoa, due_day, extra_monthly_principal, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
       for (const m of restored.mortgages || []) {
-        insMtg.run(m.id, m.account_id ?? null, m.property_account_id ?? null, m.name, m.lender ?? null, Number(m.home_value || 0), Number(m.original_balance || 0), Number(m.balance || 0), Number(m.interest_rate || 6.5), m.maturity_date ?? null, Number(m.term_months || 360), Number(m.monthly_pi || 0), Number(m.monthly_tax_escrow || 0), Number(m.monthly_insurance || 0), Number(m.monthly_pmi_hoa || 0), Number(m.due_day || 1), Number(m.extra_monthly_principal || 0), m.notes ?? null, m.created_at || now, m.updated_at || now);
+        insMtg.run(m.id, m.account_id ?? null, m.property_account_id ?? null, m.name, m.lender ?? null, Number(m.home_value || 0), Number(m.original_balance || 0), Number(m.balance || 0), Number(m.interest_rate || 6.5), m.maturity_date ?? null, Number(m.term_months || 360), Number(m.monthly_pi || 0), Number(m.monthly_tax_escrow || 0), Number(m.monthly_insurance || 0), Number(m.monthly_pmi || 0), Number(m.monthly_pmi_hoa || 0), Number(m.due_day || 1), Number(m.extra_monthly_principal || 0), m.notes ?? null, m.created_at || now, m.updated_at || now);
       }
       const insInc = db.prepare('INSERT INTO income_sources (id, name, source_type, amount, cadence, account_id, tax_tag, next_pay_date, active, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
       for (const inc of restored.incomeSources || []) {
@@ -536,6 +555,7 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
   if (method === 'POST' && pathname === '/recurring') {
     const storeName = String(body.storeName || '').trim();
     const amount = Math.abs(Number(body.amount || 0));
+    if (!Number.isFinite(amount) || amount <= 0) throw new Error('Positive transaction amount is required.');
     if (!storeName || amount <= 0) throw new Error('Subscription name and positive amount are required.');
     db.prepare(`
       INSERT INTO recurring_overrides (store_name, status, cadence, custom_amount, billing_day, account_id, category, notes, updated_at)
@@ -580,6 +600,7 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
   if (method === 'POST' && pathname === '/reminders') {
     const name = String(body.name || '').trim();
     const amount = Math.abs(Number(body.amount || 0));
+    if (!Number.isFinite(amount) || amount <= 0) throw new Error('Positive transaction amount is required.');
     if (!name || !Number.isFinite(amount) || amount <= 0) throw new Error('Bill name and positive amount are required.');
     const allowedCadences = new Set(['monthly', 'weekly', 'biweekly', 'quarterly', 'annual', 'once']);
     const rawCad = String(body.cadence || 'monthly').toLowerCase();
@@ -834,28 +855,39 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
     return finalize({ ok: true, id }) as Promise<T>;
   }
   if (method === 'PATCH' && pathname.startsWith('/accounts/')) {
-    const id = pathname.slice('/accounts/'.length);
+    const id = decodeURIComponent(pathname.slice('/accounts/'.length));
     const ex = db.prepare('SELECT * FROM accounts WHERE id = ?').get(id) as Record<string, unknown> | undefined;
     if (!ex) throw new Error('Account not found.');
+    const nextBal = body.balance !== undefined ? Math.abs(Number(body.balance)) : Number(ex.balance || 0);
+    if (!Number.isFinite(nextBal)) throw new Error('Account balance must be a valid number.');
+    const nextRewards =
+      body.rewards_json !== undefined
+        ? body.rewards_json === null || body.rewards_json === ''
+          ? null
+          : typeof body.rewards_json === 'string'
+            ? body.rewards_json
+            : JSON.stringify(body.rewards_json)
+        : ex.rewards_json;
     db.prepare(`
-      UPDATE accounts SET name = ?, institution = ?, mask = ?, color = ?, balance = ?, credit_limit = ?, apr = ?, min_payment = ?, statement_day = ?, due_day = ? WHERE id = ?
+      UPDATE accounts SET name = ?, institution = ?, mask = ?, color = ?, balance = ?, credit_limit = ?, apr = ?, min_payment = ?, statement_day = ?, due_day = ?, rewards_json = ? WHERE id = ?
     `).run(
       body.name !== undefined ? String(body.name) : ex.name,
       body.institution !== undefined ? String(body.institution) : ex.institution,
       body.mask !== undefined ? (body.mask ? String(body.mask).slice(-4) : null) : ex.mask,
       body.color !== undefined ? String(body.color) : ex.color,
-      body.balance !== undefined ? Math.abs(Number(body.balance)) : ex.balance,
+      nextBal,
       body.credit_limit !== undefined ? (body.credit_limit === '' || body.credit_limit === null ? null : Number(body.credit_limit)) : ex.credit_limit,
       body.apr !== undefined ? (body.apr === '' || body.apr === null ? null : Number(body.apr)) : ex.apr,
       body.min_payment !== undefined ? (body.min_payment === '' || body.min_payment === null ? null : Number(body.min_payment)) : ex.min_payment,
       body.statement_day !== undefined ? (body.statement_day ? Number(body.statement_day) : null) : ex.statement_day,
       body.due_day !== undefined ? (body.due_day ? Number(body.due_day) : null) : ex.due_day,
+      nextRewards,
       id
     );
     return finalize({ ok: true }) as Promise<T>;
   }
   if (method === 'DELETE' && pathname.startsWith('/accounts/')) {
-    db.prepare('DELETE FROM accounts WHERE id = ?').run(pathname.slice('/accounts/'.length));
+    db.prepare('DELETE FROM accounts WHERE id = ?').run(decodeURIComponent(pathname.slice('/accounts/'.length)));
     return finalize({ ok: true }) as Promise<T>;
   }
   if (method === 'POST' && pathname === '/net-worth/snapshot') {
@@ -874,6 +906,8 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
     const queryStr = (q.get('q') || '').trim();
     const fuzzy = q.get('fuzzy') !== 'false';
     const acctFilter = q.get('accountId') || '';
+    const storeFilter = (q.get('store') || '').trim().toLowerCase();
+    const categoryFilter = (q.get('category') || '').trim().toLowerCase();
     const dirFilter = q.get('direction') || '';
     const taxFilter = q.get('taxTag') || '';
     const intentFilter = q.get('planIntent') || '';
@@ -882,6 +916,8 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
 
     let txs = getAllEnrichedTransactions();
     if (acctFilter) txs = txs.filter((t) => t.account_id === acctFilter);
+    if (storeFilter) txs = txs.filter((t) => t.store_name.toLowerCase() === storeFilter);
+    if (categoryFilter) txs = txs.filter((t) => t.category.toLowerCase() === categoryFilter);
     if (dirFilter) txs = txs.filter((t) => t.direction === dirFilter);
     if (taxFilter) txs = txs.filter((t) => t.tax_tag === taxFilter);
     if (intentFilter === 'any') txs = txs.filter((t) => Boolean(t.plan_intent));
@@ -889,6 +925,7 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
     if (isolatedMode === 'only') txs = txs.filter((t) => t.is_isolated === 1);
     else if (isolatedMode === 'exclude') txs = txs.filter((t) => t.is_isolated === 0);
     if (ungroupedMode === 'only') txs = txs.filter((t) => t.is_ungrouped === 1);
+    else if (ungroupedMode === 'exclude') txs = txs.filter((t) => t.is_ungrouped === 0);
 
     const out: Array<EnrichedTxRow & { fuzzyScore?: number; matchedField?: string }> = [];
     if (queryStr) {
@@ -907,6 +944,9 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
             ['Account', tx.account_name],
           ];
           if (tx.notes) checks.push(['Notes', tx.notes]);
+          if (tx.plan_label) checks.push(['Plan', tx.plan_label]);
+          if (tx.tax_tag) checks.push(['Tax Tag', tx.tax_tag]);
+          if (tx.account_mask) checks.push(['Card Mask', tx.account_mask]);
           for (const it of tx.amazon_items) checks.push(['Receipt Item', it.title]);
           for (const [label, val] of checks) {
             const sc = compositeFuzzyScore(queryStr, val).score;
@@ -956,6 +996,7 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
       body.custom_source_type ? String(body.custom_source_type) : undefined
     );
     const amount = Math.abs(Number(body.amount || 0));
+    if (!Number.isFinite(amount) || amount <= 0) throw new Error('Positive transaction amount is required.');
     const rawName = String(body.raw_name || body.store_name || 'Manual Entry').trim();
     const dir = body.direction === 'credit' ? 'credit' : 'debit';
     const aliases = db.prepare('SELECT * FROM merchant_aliases').all() as unknown as MerchantAlias[];
@@ -982,7 +1023,7 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
       body.plan_intent ? String(body.plan_intent) : null, now
     );
 
-    if (body.update_source_balance) {
+    if (body.update_source_balance !== false) {
       const acct = db.prepare('SELECT balance, is_liability FROM accounts WHERE id = ?').get(accountId) as
         | { balance: number; is_liability: number }
         | undefined;
@@ -999,9 +1040,16 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
   }
 
   if (method === 'PATCH' && pathname.startsWith('/transactions/')) {
-    const id = pathname.slice('/transactions/'.length);
+    const id = decodeURIComponent(pathname.slice('/transactions/'.length));
     const ex = db.prepare('SELECT * FROM transactions WHERE id = ?').get(id) as Record<string, unknown> | undefined;
     if (!ex) throw new Error('Transaction not found.');
+    if (body.account_id) {
+      const existsAcc = db.prepare('SELECT id FROM accounts WHERE id = ?').get(String(body.account_id));
+      if (!existsAcc) throw new Error('Target account not found.');
+    }
+    const nextAmt =
+      body.amount !== undefined && body.amount !== '' ? Math.abs(Number(body.amount)) : Number(ex.amount || 0);
+    if (!Number.isFinite(nextAmt) || nextAmt < 0) throw new Error('Transaction amount must be a valid number.');
     const nextStore = body.store_name !== undefined && String(body.store_name).trim() ? String(body.store_name).trim() : String(ex.store_name);
     db.prepare(`
       UPDATE transactions SET
@@ -1012,7 +1060,7 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
     `).run(
       body.account_id ? String(body.account_id) : ex.account_id,
       body.date ? String(body.date).slice(0, 10) : ex.date,
-      body.amount !== undefined && body.amount !== '' ? Number(Math.abs(Number(body.amount)).toFixed(2)) : ex.amount,
+      Number(nextAmt.toFixed(2)),
       body.direction === 'credit' || body.direction === 'debit' ? body.direction : ex.direction,
       body.raw_name !== undefined && String(body.raw_name).trim() ? String(body.raw_name).trim() : ex.raw_name,
       nextStore,
@@ -1039,35 +1087,64 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
     const ids = Array.isArray(body.ids) ? (body.ids as string[]) : [];
     const action = String(body.action || '');
     let updated = 0;
-    for (const id of ids) {
-      if (action === 'group_store' && body.storeName) {
-        db.prepare('UPDATE transactions SET store_name = ?, is_ungrouped = 0 WHERE id = ?').run(String(body.storeName).trim(), id);
-        updated++;
-      } else if (action === 'ungroup') {
-        db.prepare('UPDATE transactions SET previous_store_name = COALESCE(previous_store_name, store_name), is_ungrouped = 1 WHERE id = ?').run(id);
-        updated++;
-      } else if (action === 'restore_group') {
-        db.prepare('UPDATE transactions SET store_name = COALESCE(previous_store_name, store_name), is_ungrouped = 0 WHERE id = ?').run(id);
-        updated++;
-      } else if (action === 'isolate') {
-        db.prepare('UPDATE transactions SET is_isolated = 1, plan_label = COALESCE(plan_label, ?) WHERE id = ?').run(String(body.planLabel || 'Isolated Group'), id);
-        updated++;
-      } else if (action === 'unisolate') {
-        db.prepare('UPDATE transactions SET is_isolated = 0 WHERE id = ?').run(id);
-        updated++;
-      } else if (action === 'tax_tag') {
-        db.prepare('UPDATE transactions SET tax_tag = ? WHERE id = ?').run(body.taxTag ? String(body.taxTag) : null, id);
-        updated++;
-      } else if (action === 'plan_intent') {
-        db.prepare('UPDATE transactions SET plan_intent = ? WHERE id = ?').run(body.planIntent ? String(body.planIntent) : null, id);
-        updated++;
+    db.exec('BEGIN');
+    try {
+      for (const id of ids) {
+        if (action === 'group_store' && body.storeName) {
+          const targetName = String(body.storeName).trim();
+          const prevRow = db.prepare('SELECT raw_name, store_name FROM transactions WHERE id = ?').get(id) as
+            | { raw_name: string; store_name: string }
+            | undefined;
+          db.prepare('UPDATE transactions SET store_name = ?, is_ungrouped = 0 WHERE id = ?').run(targetName, id);
+          if (body.saveAlias && prevRow && prevRow.store_name !== targetName) {
+            const pat = prevRow.store_name || prevRow.raw_name;
+            if (pat) {
+              db.prepare(
+                'INSERT OR IGNORE INTO merchant_aliases (id, pattern, canonical_name, default_category, created_at) VALUES (?, ?, ?, NULL, ?)'
+              ).run(`alias-${uuid().slice(0, 10)}`, pat, targetName, new Date().toISOString());
+            }
+          }
+          updated++;
+        } else if (action === 'ungroup') {
+          db.prepare('UPDATE transactions SET previous_store_name = store_name, is_ungrouped = 1 WHERE id = ?').run(id);
+          updated++;
+        } else if (action === 'restore_group') {
+          db.prepare('UPDATE transactions SET store_name = COALESCE(previous_store_name, store_name), is_ungrouped = 0 WHERE id = ?').run(id);
+          updated++;
+        } else if (action === 'isolate') {
+          db.prepare(
+            'UPDATE transactions SET is_isolated = 1, plan_label = COALESCE(?, plan_label, ?), plan_total_months = COALESCE(?, plan_total_months), plan_promo_end = COALESCE(?, plan_promo_end) WHERE id = ?'
+          ).run(
+            body.planLabel ? String(body.planLabel) : null,
+            'Isolated Group',
+            body.planTotalMonths ? Number(body.planTotalMonths) : null,
+            body.planPromoEnd ? String(body.planPromoEnd) : null,
+            id
+          );
+          updated++;
+        } else if (action === 'unisolate') {
+          db.prepare(
+            'UPDATE transactions SET is_isolated = 0, plan_label = NULL, plan_total_months = NULL, plan_current_month = NULL, plan_promo_end = NULL WHERE id = ?'
+          ).run(id);
+          updated++;
+        } else if (action === 'tax_tag') {
+          db.prepare('UPDATE transactions SET tax_tag = ? WHERE id = ?').run(body.taxTag ? String(body.taxTag) : null, id);
+          updated++;
+        } else if (action === 'plan_intent') {
+          db.prepare('UPDATE transactions SET plan_intent = ? WHERE id = ?').run(body.planIntent ? String(body.planIntent) : null, id);
+          updated++;
+        }
       }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
     }
     return finalize({ ok: true, updated }) as Promise<T>;
   }
 
   if (method === 'DELETE' && pathname.startsWith('/transactions/')) {
-    db.prepare('DELETE FROM transactions WHERE id = ?').run(pathname.slice('/transactions/'.length));
+    db.prepare('DELETE FROM transactions WHERE id = ?').run(decodeURIComponent(pathname.slice('/transactions/'.length)));
     return finalize({ ok: true }) as Promise<T>;
   }
 
@@ -1089,13 +1166,17 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
     }
     const stores = Array.from(map.values()).map((g) => {
       let totalDebits = 0;
+      let debitCount = 0;
       let totalCredits = 0;
       let isolatedCount = 0;
       let amazonItemsCount = 0;
       const acctMap = new Map<string, { id: string; name: string; mask: string | null; color: string; count: number }>();
       for (const tx of g.transactions) {
         if (tx.direction === 'credit') totalCredits += tx.amount;
-        else totalDebits += tx.amount;
+        else {
+          totalDebits += tx.amount;
+          debitCount += 1;
+        }
         if (tx.is_isolated === 1) isolatedCount++;
         amazonItemsCount += tx.amazon_items.length;
         const a = acctMap.get(tx.account_id) || { id: tx.account_id, name: tx.account_name, mask: tx.account_mask, color: tx.account_color, count: 0 };
@@ -1111,7 +1192,7 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
         totalDebits: Number(totalDebits.toFixed(2)),
         totalCredits: Number(totalCredits.toFixed(2)),
         netSpend,
-        avgTicket: Number((netSpend / Math.max(1, g.transactions.length)).toFixed(2)),
+        avgTicket: Number((totalDebits / Math.max(1, debitCount)).toFixed(2)),
         lastDate: g.transactions[0]?.date || '',
         accounts: Array.from(acctMap.values()),
         amazonItemsCount,
@@ -1125,10 +1206,24 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
   if (method === 'POST' && pathname === '/stores/merge') {
     const sources = Array.isArray(body.sourceStores) ? (body.sourceStores as string[]) : [];
     const target = String(body.targetStore || '').trim();
+    if (!target || sources.length === 0) throw new Error('Source stores and target store name are required.');
     let updatedRows = 0;
-    for (const s of sources) {
-      const r = db.prepare('UPDATE transactions SET store_name = ?, is_ungrouped = 0 WHERE store_name = ?').run(target, s);
-      updatedRows += r.changes;
+    const now = new Date().toISOString();
+    db.exec('BEGIN');
+    try {
+      for (const s of sources) {
+        const r = db.prepare('UPDATE transactions SET store_name = ?, is_ungrouped = 0 WHERE store_name = ?').run(target, s);
+        updatedRows += r.changes;
+        if (body.saveAlias !== false && s.trim() && s.trim().toLowerCase() !== target.toLowerCase()) {
+          db.prepare(
+            'INSERT OR IGNORE INTO merchant_aliases (id, pattern, canonical_name, default_category, created_at) VALUES (?, ?, ?, NULL, ?)'
+          ).run(`alias-${uuid().slice(0, 10)}`, s.trim(), target, now);
+        }
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
     }
     return finalize({ ok: true, updatedRows }) as Promise<T>;
   }
@@ -1163,14 +1258,36 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
     return { query: queryStr, matches: matches.slice(0, 60) } as T;
   }
   if (method === 'POST' && pathname === '/fuzzy/aliases') {
+    const pattern = String(body.pattern || '').trim();
+    const canonical = String(body.canonical_name || '').trim();
+    if (!pattern || !canonical) throw new Error('Pattern and canonical store name are required.');
+    const defCat = body.default_category ? String(body.default_category).trim() : null;
     const id = `alias-${uuid().slice(0, 10)}`;
     db.prepare('INSERT INTO merchant_aliases (id, pattern, canonical_name, default_category, created_at) VALUES (?, ?, ?, ?, ?)').run(
-      id, String(body.pattern || '').trim(), String(body.canonical_name || '').trim(), body.default_category || null, new Date().toISOString()
+      id, pattern, canonical, defCat, new Date().toISOString()
     );
-    return finalize({ ok: true, id }) as Promise<T>;
+    // Retroactively apply alias to matching transactions
+    const patLow = pattern.toLowerCase();
+    const allTx = db.prepare('SELECT id, raw_name, store_name FROM transactions').all() as unknown as Array<{
+      id: string;
+      raw_name: string;
+      store_name: string;
+    }>;
+    let updated = 0;
+    for (const tx of allTx) {
+      if (tx.raw_name.toLowerCase().includes(patLow) || tx.store_name.toLowerCase().includes(patLow)) {
+        if (defCat) {
+          db.prepare('UPDATE transactions SET store_name = ?, category = ? WHERE id = ?').run(canonical, defCat, tx.id);
+        } else {
+          db.prepare('UPDATE transactions SET store_name = ? WHERE id = ?').run(canonical, tx.id);
+        }
+        updated++;
+      }
+    }
+    return finalize({ ok: true, id, applied: updated, updated }) as Promise<T>;
   }
   if (method === 'DELETE' && pathname.startsWith('/fuzzy/aliases/')) {
-    db.prepare('DELETE FROM merchant_aliases WHERE id = ?').run(pathname.slice('/fuzzy/aliases/'.length));
+    db.prepare('DELETE FROM merchant_aliases WHERE id = ?').run(decodeURIComponent(pathname.slice('/fuzzy/aliases/'.length)));
     return finalize({ ok: true }) as Promise<T>;
   }
 
@@ -1195,7 +1312,7 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
       FROM transactions t
       JOIN accounts a ON a.id = t.account_id
       LEFT JOIN amazon_matches m ON m.transaction_id = t.id
-      WHERE t.is_amazon = 1 AND m.id IS NULL
+      WHERE t.is_amazon = 1 AND t.direction = 'debit' AND m.id IS NULL
       ORDER BY t.date DESC
     `).all();
     const catMap = new Map<string, { category: string; count: number; total: number }>();
@@ -1818,7 +1935,12 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
   if (method === 'POST' && pathname === '/connectors/simplefin/claim') {
     const rawToken = String(body.setupToken || '').trim();
     if (!rawToken) throw new Error('Paste your SimpleFIN Setup Token first.');
-    const claimUrl = atob(rawToken).trim();
+    let claimUrl = '';
+    try {
+      claimUrl = atob(rawToken).trim();
+    } catch {
+      throw new Error('Invalid SimpleFIN Setup Token (not valid base64).');
+    }
     if (!claimUrl.startsWith('https://')) throw new Error('Invalid SimpleFIN Setup Token.');
     const resp = await relayFetch(claimUrl, { method: 'POST' });
     if (!resp.ok) throw new Error(`SimpleFIN token claim failed (${resp.status}). Tokens are single-use.`);
@@ -1956,6 +2078,8 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
       interestRatePct,
       monthlyPI,
       extraMonthlyPrincipal: 0,
+      homeValue: Number(body.homeValue || 0),
+      monthlyPmi: Number(body.monthlyPmi || 0),
     });
     const accelerated = simulateMortgageAmortization({
       balance,
@@ -1964,6 +2088,8 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
       extraMonthlyPrincipal: Number(body.extraMonthlyPrincipal || 0),
       extraAnnualLumpSum: Number(body.extraAnnualLumpSum || 0),
       oneTimeLumpSum: Number(body.oneTimeLumpSum || 0),
+      homeValue: Number(body.homeValue || 0),
+      monthlyPmi: Number(body.monthlyPmi || 0),
     });
     return {
       baseline,
@@ -1971,6 +2097,7 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
       monthsSaved: Math.max(0, baseline.monthsToPayoff - accelerated.monthsToPayoff),
       yearsSaved: Math.round(Math.max(0, (baseline.monthsToPayoff - accelerated.monthsToPayoff) / 12) * 100) / 100,
       interestSaved: Math.round(Math.max(0, baseline.totalInterestPaid - accelerated.totalInterestPaid) * 100) / 100,
+      pmiSaved: Math.round(Math.max(0, baseline.totalPmiPaid - accelerated.totalPmiPaid) * 100) / 100,
     } as T;
   }
   if (method === 'POST' && pathname === '/mortgages') {
@@ -1986,6 +2113,7 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
       monthlyPI: Number(body.monthlyPI || 0),
       monthlyTaxEscrow: Number(body.monthlyTaxEscrow || 0),
       monthlyInsurance: Number(body.monthlyInsurance || 0),
+      monthlyPmi: Number(body.monthlyPmi || 0),
       monthlyPmiHoa: Number(body.monthlyPmiHoa || 0),
       dueDay: body.dueDay ? Number(body.dueDay) : 1,
       extraMonthlyPrincipal: Number(body.extraMonthlyPrincipal || 0),
@@ -2009,6 +2137,7 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
       ...(body.monthlyPI !== undefined ? { monthlyPI: Number(body.monthlyPI) } : {}),
       ...(body.monthlyTaxEscrow !== undefined ? { monthlyTaxEscrow: Number(body.monthlyTaxEscrow) } : {}),
       ...(body.monthlyInsurance !== undefined ? { monthlyInsurance: Number(body.monthlyInsurance) } : {}),
+      ...(body.monthlyPmi !== undefined ? { monthlyPmi: Number(body.monthlyPmi) } : {}),
       ...(body.monthlyPmiHoa !== undefined ? { monthlyPmiHoa: Number(body.monthlyPmiHoa) } : {}),
       ...(body.dueDay !== undefined ? { dueDay: Number(body.dueDay) } : {}),
       ...(body.extraMonthlyPrincipal !== undefined ? { extraMonthlyPrincipal: Number(body.extraMonthlyPrincipal) } : {}),

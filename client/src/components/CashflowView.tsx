@@ -31,6 +31,8 @@ interface IncomeSource {
 
 interface FixedBill {
   id: string;
+  billKey: string;
+  paidThisMonth: boolean;
   name: string;
   category: string;
   source: 'mortgage' | 'bill' | 'subscription';
@@ -104,7 +106,10 @@ const CADENCE_LABELS: Record<string, string> = {
   once: 'One-Time',
 };
 
-export const CashflowView: React.FC<{ onDataChanged?: () => void }> = ({ onDataChanged }) => {
+export const CashflowView: React.FC<{ onDataChanged?: () => void; onNavigate?: (tab: string) => void }> = ({
+  onDataChanged,
+  onNavigate,
+}) => {
   const [data, setData] = useState<CashflowPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -221,11 +226,15 @@ export const CashflowView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
       setConfirmDeleteId(`inc:${id}`);
       return;
     }
-    await api(`/income-sources/${id}`, { method: 'DELETE' });
-    setConfirmDeleteId(null);
-    setPopup(null);
-    await load();
-    onDataChanged?.();
+    try {
+      await api(`/income-sources/${id}`, { method: 'DELETE' });
+      setConfirmDeleteId(null);
+      setPopup(null);
+      await load();
+      onDataChanged?.();
+    } catch (err) {
+      setError((err as Error).message);
+    }
   };
 
   const handleBillPresetChange = (key: string) => {
@@ -297,11 +306,43 @@ export const CashflowView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
       setConfirmDeleteId(`bill:${id}`);
       return;
     }
-    await api(`/reminders/${id}`, { method: 'DELETE' });
-    setConfirmDeleteId(null);
-    setPopup(null);
-    await load();
-    onDataChanged?.();
+    try {
+      await api(`/reminders/${id}`, { method: 'DELETE' });
+      setConfirmDeleteId(null);
+      setPopup(null);
+      await load();
+      onDataChanged?.();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const toggleBillPaid = async (b: FixedBill, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!data) return;
+    try {
+      await api('/reminders/toggle-paid', {
+        method: 'POST',
+        body: JSON.stringify({
+          billKey: b.billKey,
+          periodKey: data.currentMonth,
+          paid: !b.paidThisMonth,
+        }),
+      });
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const previewMonthly = (amtStr: string, cad: string): number => {
+    const v = Math.max(0, Number(amtStr) || 0);
+    if (cad === 'weekly') return (v * 52) / 12;
+    if (cad === 'biweekly') return (v * 26) / 12;
+    if (cad === 'semimonthly') return v * 2;
+    if (cad === 'quarterly') return v / 3;
+    if (cad === 'annual') return v / 12;
+    return v;
   };
 
   if (loading && !data) {
@@ -499,7 +540,11 @@ export const CashflowView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
               {s.monthlyNetSurplus >= 0 ? '+' : ''}{fmtMoney(s.monthlyNetSurplus)}
             </div>
             <div className="kpi-sub">
-              {s.savingsRatePct != null ? `Cash savings rate: ${s.savingsRatePct}%` : 'Add income to track savings %'}
+              {s.savingsRatePct != null
+                ? s.monthlyRetirementContrib > 0 && s.totalSavingsRateWithRetirementPct != null
+                  ? `Cash ${s.savingsRatePct}% · Total w/ 401k ${s.totalSavingsRateWithRetirementPct}%`
+                  : `Cash savings rate: ${s.savingsRatePct}%`
+                : 'Add income to track savings %'}
             </div>
           </div>
         </div>
@@ -607,6 +652,11 @@ export const CashflowView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
             <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 6, fontSize: 15 }}>
               <Receipt size={16} color="var(--amber)" /> Fixed Monthly Bills
+              {data && data.fixedBills.length > 0 && (
+                <span className="badge" style={{ fontSize: 10.5, color: 'var(--green)' }}>
+                  {data.fixedBills.filter((b) => b.paidThisMonth).length}/{data.fixedBills.length} paid
+                </span>
+              )}
             </h3>
             <button type="button" className="btn btn-secondary" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => openAddBill('rent')}>
               <Plus size={13} /> Add Bill
@@ -652,18 +702,66 @@ export const CashflowView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
                     })
                   }
                 >
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
-                      {b.name}
-                      <span className="badge" style={{ fontSize: 10 }}>
-                        {b.source === 'mortgage' ? 'Mortgage' : b.source === 'subscription' ? 'Sub' : b.category}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <button
+                      type="button"
+                      aria-label={b.paidThisMonth ? `Unmark ${b.name} paid` : `Mark ${b.name} paid this month`}
+                      title={b.paidThisMonth ? 'Marked paid this month (tap to undo)' : 'Mark paid this month'}
+                      onClick={(e) => toggleBillPaid(b, e)}
+                      style={{
+                        width: 40,
+                        height: 40,
+                        margin: '-6px 0 -6px -6px',
+                        borderRadius: 99,
+                        border: 'none',
+                        background: 'transparent',
+                        display: 'grid',
+                        placeItems: 'center',
+                        cursor: 'pointer',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: 24,
+                          height: 24,
+                          borderRadius: 99,
+                          border: `1.5px solid ${b.paidThisMonth ? 'var(--green)' : 'var(--border-strong)'}`,
+                          background: b.paidThisMonth ? 'rgba(16,185,129,0.2)' : 'transparent',
+                          color: 'var(--green)',
+                          display: 'grid',
+                          placeItems: 'center',
+                        }}
+                      >
+                        {b.paidThisMonth && <CheckCircle2 size={15} />}
                       </span>
-                    </div>
-                    <div className="muted" style={{ fontSize: 11 }}>
-                      {b.dueDay ? `Due day ${b.dueDay}` : 'Recurring'} · {b.notes || CADENCE_LABELS[b.cadence] || b.cadence}
+                    </button>
+                    <div>
+                      <div
+                        style={{
+                          fontWeight: 600,
+                          fontSize: 14,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          textDecoration: b.paidThisMonth ? 'line-through' : 'none',
+                          opacity: b.paidThisMonth ? 0.65 : 1,
+                        }}
+                      >
+                        {b.name}
+                        <span className="badge" style={{ fontSize: 10 }}>
+                          {b.source === 'mortgage' ? 'Mortgage' : b.source === 'subscription' ? 'Sub' : b.category}
+                        </span>
+                      </div>
+                      <div className="muted" style={{ fontSize: 11 }}>
+                        {b.paidThisMonth ? 'Paid this month · ' : ''}
+                        {b.dueDay ? `Due day ${b.dueDay}` : 'Recurring'} · {b.notes || CADENCE_LABELS[b.cadence] || b.cadence}
+                      </div>
                     </div>
                   </div>
-                  <strong style={{ color: 'var(--amber)', fontSize: 14 }}>-{fmtMoney(b.monthlyAmount)}/mo</strong>
+                  <strong style={{ color: b.paidThisMonth ? 'var(--green)' : 'var(--amber)', fontSize: 14 }}>
+                    -{fmtMoney(b.monthlyAmount)}/mo
+                  </strong>
                 </div>
               ))}
             </div>
@@ -773,6 +871,27 @@ export const CashflowView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
                 </label>
               )}
 
+              {Number(incAmount) > 0 && (
+                <div
+                  style={{
+                    padding: '9px 12px',
+                    borderRadius: 9,
+                    background: 'rgba(16,185,129,0.1)',
+                    border: '1px solid rgba(16,185,129,0.3)',
+                    fontSize: 12.5,
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                  }}
+                >
+                  <span>Monthly Equivalent:</span>
+                  <strong style={{ color: 'var(--green)' }}>
+                    {incCadence === 'once'
+                      ? `${fmtMoney(Number(incAmount))} (one-time)`
+                      : `${fmtMoney(previewMonthly(incAmount, incCadence))}/mo · ${fmtMoney(previewMonthly(incAmount, incCadence) * 12)}/yr`}
+                  </strong>
+                </div>
+              )}
+
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setShowIncomeModal(false)}>Cancel</button>
                 <button type="submit" className="btn btn-primary" disabled={savingInc}>
@@ -878,6 +997,23 @@ export const CashflowView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
                 <span>Auto-pay enabled</span>
               </label>
 
+              {Number(billAmount) > 0 && billCadence !== 'monthly' && (
+                <div
+                  style={{
+                    padding: '9px 12px',
+                    borderRadius: 9,
+                    background: 'rgba(245,158,11,0.1)',
+                    border: '1px solid rgba(245,158,11,0.3)',
+                    fontSize: 12.5,
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                  }}
+                >
+                  <span>Normalized Monthly Cost:</span>
+                  <strong style={{ color: 'var(--amber)' }}>{fmtMoney(previewMonthly(billAmount, billCadence))}/mo</strong>
+                </div>
+              )}
+
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setShowBillModal(false)}>Cancel</button>
                 <button type="submit" className="btn btn-primary" disabled={savingBill}>
@@ -891,14 +1027,14 @@ export const CashflowView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
 
       {/* Detail Popup */}
       {popup && (
-        <div className="modal-backdrop" onClick={() => setPopup(null)}>
+        <div className="modal-backdrop" onClick={() => { setPopup(null); setConfirmDeleteId(null); }}>
           <div className="modal" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 }}>
               <div>
                 <h3 style={{ margin: 0 }}>{popup.title}</h3>
                 {popup.subtitle && <p className="muted" style={{ margin: '3px 0 0', fontSize: 12 }}>{popup.subtitle}</p>}
               </div>
-              <button type="button" className="btn btn-secondary" style={{ padding: 6 }} onClick={() => setPopup(null)}>
+              <button type="button" className="btn btn-secondary" style={{ padding: 6 }} onClick={() => { setPopup(null); setConfirmDeleteId(null); }}>
                 <X size={16} />
               </button>
             </div>
@@ -940,6 +1076,23 @@ export const CashflowView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
                 </button>
                 <button type="button" className="btn btn-primary" onClick={() => openEditBill(popup.bill!)}>
                   <Pencil size={14} /> Edit Bill
+                </button>
+              </div>
+            )}
+
+            {popup.bill && popup.bill.source !== 'bill' && onNavigate && (
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    const dest = popup.bill!.source === 'mortgage' ? 'mortgage' : 'recurring';
+                    setPopup(null);
+                    setConfirmDeleteId(null);
+                    onNavigate(dest);
+                  }}
+                >
+                  {popup.bill.source === 'mortgage' ? 'Manage in Mortgage Center →' : 'Manage in Subscriptions →'}
                 </button>
               </div>
             )}

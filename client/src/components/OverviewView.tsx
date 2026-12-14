@@ -120,6 +120,7 @@ export const OverviewView: React.FC<Props> = ({
   };
 
   const [clearingDemo, setClearingDemo] = useState(false);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [blockPopup, setBlockPopup] = useState<
     | { kind: 'networth' }
     | { kind: 'debt' }
@@ -163,7 +164,7 @@ export const OverviewView: React.FC<Props> = ({
     <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
       <button
         type="button"
-        className="btn btn-ghost btn-sm"
+        className="btn btn-ghost btn-sm hide-mobile"
         title={widePanels[id] ? 'Restore standard width' : 'Expand panel full width'}
         onClick={() => toggleWide(id)}
       >
@@ -213,10 +214,10 @@ export const OverviewView: React.FC<Props> = ({
             type="button"
             className={`btn btn-sm ${includeIsolated ? 'btn-primary' : ''}`}
             onClick={() => onToggleIsolated(!includeIsolated)}
-            title="Include or exclude isolated/planned payment-plan purchases from everyday spending metrics"
+            title="Show or hide 0% / payment-plan purchases inside everyday spending totals"
           >
             <CalendarClock size={14} />
-            {includeIsolated ? 'Isolated: Included' : 'Isolated: Excluded'}
+            {includeIsolated ? '0% / Payment Plans: Shown' : '0% / Payment Plans: Hidden'}
           </button>
 
           <button type="button" className="btn btn-sm" onClick={onRefresh}>
@@ -254,14 +255,19 @@ export const OverviewView: React.FC<Props> = ({
             </button>
             <button
               type="button"
-              className="btn btn-primary btn-sm"
+              className={`btn btn-sm ${confirmClearAll ? 'btn-danger' : 'btn-primary'}`}
               disabled={clearingDemo}
               onClick={async () => {
+                if (!confirmClearAll) {
+                  setConfirmClearAll(true);
+                  return;
+                }
+                setConfirmClearAll(false);
                 await handleClearDemo('all');
                 onNavigate('connect');
               }}
             >
-              Start Blank &amp; Connect Accounts →
+              {confirmClearAll ? 'Tap Again to Wipe All & Start Blank' : 'Start Blank & Connect Accounts →'}
             </button>
           </div>
         </div>
@@ -636,7 +642,7 @@ export const OverviewView: React.FC<Props> = ({
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(3, 1fr)',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))',
                   gap: 10,
                   marginTop: 12,
                   paddingTop: 12,
@@ -644,20 +650,35 @@ export const OverviewView: React.FC<Props> = ({
                   fontSize: 12.5,
                 }}
               >
-                <div>
-                  <span style={{ color: 'var(--text-dim)', display: 'block' }}>Liquid Cash</span>
+                <button
+                  type="button"
+                  className="clickable-block"
+                  style={{ background: 'transparent', border: '1px solid transparent', borderRadius: 8, padding: '6px 8px', textAlign: 'left', cursor: 'pointer', color: 'inherit' }}
+                  onClick={() => onNavigate('cashflow')}
+                >
+                  <span style={{ color: 'var(--text-dim)', display: 'block' }}>Liquid Cash →</span>
                   <strong className="mono">{fmtMoney(netWorth.liquidCash)}</strong>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--text-dim)', display: 'block' }}>Investments</span>
+                </button>
+                <button
+                  type="button"
+                  className="clickable-block"
+                  style={{ background: 'transparent', border: '1px solid transparent', borderRadius: 8, padding: '6px 8px', textAlign: 'left', cursor: 'pointer', color: 'inherit' }}
+                  onClick={() => onNavigate('retirement')}
+                >
+                  <span style={{ color: 'var(--text-dim)', display: 'block' }}>Investments →</span>
                   <strong className="mono">{fmtMoney(netWorth.investments)}</strong>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--text-dim)', display: 'block' }}>Total Loans</span>
+                </button>
+                <button
+                  type="button"
+                  className="clickable-block"
+                  style={{ background: 'transparent', border: '1px solid transparent', borderRadius: 8, padding: '6px 8px', textAlign: 'left', cursor: 'pointer', color: 'inherit' }}
+                  onClick={() => onNavigate('mortgage')}
+                >
+                  <span style={{ color: 'var(--text-dim)', display: 'block' }}>Total Loans →</span>
                   <strong className="mono" style={{ color: '#fda4af' }}>
                     {fmtMoney(netWorth.loansDebt)}
                   </strong>
-                </div>
+                </button>
               </div>
             </>
           )}
@@ -1089,7 +1110,7 @@ export const OverviewView: React.FC<Props> = ({
 
             {blockPopup.kind === 'networth' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 10 }}>
                   <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
                     <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Total Assets</div>
                     <div className="mono" style={{ fontSize: 18, fontWeight: 700, color: '#34d399' }}>{fmtMoney(netWorth.totalAssets)}</div>
@@ -1154,7 +1175,7 @@ export const OverviewView: React.FC<Props> = ({
 
             {blockPopup.kind === 'spend' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 10 }}>
                   <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
                     <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Total Debits</div>
                     <div className="mono" style={{ fontSize: 17, fontWeight: 700 }}>{fmtMoney(insights.totalDebits)}</div>
@@ -1224,7 +1245,7 @@ export const OverviewView: React.FC<Props> = ({
 
             {blockPopup.kind === 'account' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 10 }}>
                   <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
                     <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Debits</div>
                     <div className="mono" style={{ fontSize: 17, fontWeight: 700 }}>{fmtMoney(blockPopup.acct.debits)}</div>
@@ -1259,7 +1280,7 @@ export const OverviewView: React.FC<Props> = ({
 
             {blockPopup.kind === 'store' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 10 }}>
                   <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
                     <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Net Spend</div>
                     <div className="mono" style={{ fontSize: 17, fontWeight: 700 }}>{fmtMoney(blockPopup.store.total)}</div>
@@ -1298,7 +1319,7 @@ export const OverviewView: React.FC<Props> = ({
 
             {blockPopup.kind === 'recurring' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 10 }}>
                   <div style={{ padding: 10, borderRadius: 9, background: 'var(--bg-subtle)' }}>
                     <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Per Charge</div>
                     <div className="mono" style={{ fontSize: 17, fontWeight: 700 }}>{fmtMoney(blockPopup.rec.amount)}</div>

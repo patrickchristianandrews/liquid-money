@@ -363,6 +363,15 @@ export default function App() {
     }
   };
 
+  // Auto-scroll active sub-tab pill into view on mobile when deep-linking or switching tabs
+  useEffect(() => {
+    if (!auth?.authenticated) return;
+    const activeBtn = document.querySelector('.main-area .segmented button.active');
+    if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+      activeBtn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+  }, [auth?.authenticated, pillar, txSub, budgetSub, creditSub, vaultSub]);
+
   if (!auth) {
     return (
       <div className="lock-screen">
@@ -450,18 +459,36 @@ export default function App() {
       </div>
 
       <div className="app-shell">
+        {mobileMenuOpen && (
+          <div
+            className="mobile-drawer-backdrop"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+        )}
         {/* Clean 6-Pillar Sidebar */}
         <aside className={`sidebar ${mobileMenuOpen ? 'mobile-open' : ''}`}>
-          <div className="brand">
-            <div className="brand-icon">
-              <Droplets size={20} />
-            </div>
-            <div>
-              <div className="brand-name">Liquid Money</div>
-              <div className="brand-sub">
-                {auth.currentUser ? `@${auth.currentUser.username}` : 'Encrypted Vault'}
+          <div className="brand" style={{ justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
+              <div className="brand-icon">
+                <Droplets size={20} />
+              </div>
+              <div>
+                <div className="brand-name">Liquid Money</div>
+                <div className="brand-sub">
+                  {auth.currentUser ? `@${auth.currentUser.username}` : 'Encrypted Vault'}
+                </div>
               </div>
             </div>
+            {mobileMenuOpen && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                aria-label="Close navigation menu"
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                <X size={16} />
+              </button>
+            )}
           </div>
 
           <nav style={{ flex: 1 }}>
@@ -638,7 +665,7 @@ export default function App() {
                       </button>
                     </div>
                   </div>
-                  {budgetSub === 'cashflow' && <CashflowView onDataChanged={loadOverview} />}
+                  {budgetSub === 'cashflow' && <CashflowView onDataChanged={loadOverview} onNavigate={navigateTo} />}
                   {budgetSub === 'afford' && (
                     <AffordabilityPlannerView
                       accounts={overview.netWorth.accounts}

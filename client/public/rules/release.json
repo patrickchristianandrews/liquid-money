@@ -1,12 +1,12 @@
 {
-  "appVersion": "2.0.0",
+  "appVersion": "2.1.0",
   "rulesVersion": "2026.2",
-  "releasedAt": "2026-12-12",
+  "releasedAt": "2026-12-13",
   "highlights": [
-    "401(k), IRA, HSA & Retirement Hub with monthly contributions, employer match, official 2026 IRS contribution limits ($24,500 401k / $7,500 IRA / $4,400–$8,750 HSA), and 5Y–30Y compound growth projections",
-    "Full Mortgage & Payoff Center with Principal & Interest + Escrow Taxes + Insurance + PMI/HOA breakdown, month-by-month interest vs. principal schedule, estimated payoff date, and interactive Extra Principal savings calculator",
-    "Income, Bills & Spend-vs-Incoming Cashflow Hub with 1-tap Rent, Utilities, Car Payment & Insurance presets, income from any source (W-2, tips, 1099, side hustle, rental), and monthly surplus & savings rate tracking",
-    "Family, Partner & Roommate Vaults — create private isolated vaults or shared household vaults right inside the app",
-    "Hardened through a 3-seat Review Council (UX, Finance Math & Static-PWA Reliability)"
+    "Council Round 2 & 3 Hardening: 9+/10 across Consumer UX, Finance Math, and Static-PWA Reliability",
+    "Separate Mortgage PMI modeling with statutory 80%/78% LTV drop-off tracker + PMI savings in Extra Principal Calculator + unified cash waterfall",
+    "401(k) & Retirement Hub now supports 1-tap Today's Dollars (3% inflation Fisher real-rate) toggle, live 20-year modal preview, and exact HSA employer+employee IRS limit tracking",
+    "Cashflow Hub adds 1-tap Monthly Bill Paid checkoffs, live monthly equivalent previews, accurate pre-tax vs. post-tax savings rate, and reconciled Refunds & Credits",
+    "Full 16-table .vlvault backup/restore parity on both Server & Static PWA, serialized passphrase rotation re-encrypting bank secrets, and mobile sub-tab auto-scroll + drawer backdrop"
   ]
 }

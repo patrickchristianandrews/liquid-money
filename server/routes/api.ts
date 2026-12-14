@@ -272,7 +272,12 @@ apiRouter.post('/security/change-passphrase', (req, res) => {
 });
 
 apiRouter.post('/security/auto-lock', (req, res) => {
-  const minutes = Number(req.body?.minutes || 30);
+  const raw = req.body?.minutes;
+  const minutes = raw === undefined || raw === null || raw === '' ? 30 : Number(raw);
+  if (!Number.isFinite(minutes) || minutes < 0) {
+    res.status(400).json({ error: 'Auto-lock minutes must be 0 or greater.' });
+    return;
+  }
   setAutoLockMinutes(minutes);
   res.json({ ok: true, autoLockMinutes: minutes });
 });
@@ -287,8 +292,12 @@ apiRouter.post('/security/sync-settings', (req, res) => {
 });
 
 apiRouter.post('/security/run-scheduled', async (_req, res) => {
-  const result = await runScheduledTasksForActiveVault();
-  res.json({ ok: true, ...result });
+  try {
+    const result = await runScheduledTasksForActiveVault();
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
 });
 
 apiRouter.post('/security/passkeys', (req, res) => {
@@ -332,9 +341,11 @@ apiRouter.get('/security/export', (_req, res) => {
     merchantAliases: db.prepare('SELECT * FROM merchant_aliases').all(),
     amazonOrders: db.prepare('SELECT * FROM amazon_orders').all(),
     amazonItems: db.prepare('SELECT * FROM amazon_items').all(),
+    amazonMatches: db.prepare('SELECT * FROM amazon_matches').all(),
     budgets: db.prepare('SELECT * FROM budgets').all(),
     sinkingFunds: db.prepare('SELECT * FROM sinking_funds').all(),
     netWorthSnapshots: db.prepare('SELECT * FROM net_worth_snapshots').all(),
+    spendingCycles: db.prepare('SELECT * FROM spending_cycles').all(),
     billReminders: db.prepare('SELECT * FROM bill_reminders').all(),
     creditScores: db.prepare('SELECT * FROM credit_scores').all(),
     recurringOverrides: db.prepare('SELECT * FROM recurring_overrides').all(),
@@ -356,9 +367,11 @@ apiRouter.get('/security/export-encrypted', (_req, res) => {
     merchantAliases: db.prepare('SELECT * FROM merchant_aliases').all(),
     amazonOrders: db.prepare('SELECT * FROM amazon_orders').all(),
     amazonItems: db.prepare('SELECT * FROM amazon_items').all(),
+    amazonMatches: db.prepare('SELECT * FROM amazon_matches').all(),
     budgets: db.prepare('SELECT * FROM budgets').all(),
     sinkingFunds: db.prepare('SELECT * FROM sinking_funds').all(),
     netWorthSnapshots: db.prepare('SELECT * FROM net_worth_snapshots').all(),
+    spendingCycles: db.prepare('SELECT * FROM spending_cycles').all(),
     billReminders: db.prepare('SELECT * FROM bill_reminders').all(),
     creditScores: db.prepare('SELECT * FROM credit_scores').all(),
     recurringOverrides: db.prepare('SELECT * FROM recurring_overrides').all(),
@@ -395,9 +408,11 @@ apiRouter.post('/security/restore-encrypted', (req, res) => {
       merchantAliases?: Array<Record<string, unknown>>;
       amazonOrders?: Array<Record<string, unknown>>;
       amazonItems?: Array<Record<string, unknown>>;
+      amazonMatches?: Array<Record<string, unknown>>;
       budgets?: Array<Record<string, unknown>>;
       sinkingFunds?: Array<Record<string, unknown>>;
       netWorthSnapshots?: Array<Record<string, unknown>>;
+      spendingCycles?: Array<Record<string, unknown>>;
       billReminders?: Array<Record<string, unknown>>;
       creditScores?: Array<Record<string, unknown>>;
       recurringOverrides?: Array<Record<string, unknown>>;
@@ -452,8 +467,8 @@ apiRouter.post('/security/restore-encrypted', (req, res) => {
       }
 
       const insTx = db.prepare(`
-        INSERT INTO transactions (id, account_id, external_id, date, amount, direction, raw_name, merchant_name, store_name, category, pending, notes, is_amazon, is_isolated, plan_label, plan_total_months, plan_current_month, plan_apr, plan_promo_end, sinking_fund_id, tax_tag, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO transactions (id, account_id, external_id, date, amount, direction, raw_name, merchant_name, store_name, category, pending, notes, is_amazon, is_isolated, plan_label, plan_total_months, plan_current_month, plan_apr, plan_promo_end, sinking_fund_id, tax_tag, is_ungrouped, previous_store_name, plan_intent, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const t of data.transactions || []) {
         insTx.run(
@@ -478,6 +493,9 @@ apiRouter.post('/security/restore-encrypted', (req, res) => {
           t.plan_promo_end ? String(t.plan_promo_end) : null,
           t.sinking_fund_id ? String(t.sinking_fund_id) : null,
           t.tax_tag ? String(t.tax_tag) : null,
+          Number(t.is_ungrouped || 0),
+          t.previous_store_name ? String(t.previous_store_name) : null,
+          t.plan_intent ? String(t.plan_intent) : null,
           String(t.created_at || now)
         );
       }
@@ -640,7 +658,7 @@ apiRouter.post('/security/restore-encrypted', (req, res) => {
       if (data.mortgages) {
         db.exec('DELETE FROM mortgages');
         const insMtg = db.prepare(
-          'INSERT INTO mortgages (id, account_id, property_account_id, name, lender, home_value, original_balance, balance, interest_rate, maturity_date, term_months, monthly_pi, monthly_tax_escrow, monthly_insurance, monthly_pmi_hoa, due_day, extra_monthly_principal, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          'INSERT INTO mortgages (id, account_id, property_account_id, name, lender, home_value, original_balance, balance, interest_rate, maturity_date, term_months, monthly_pi, monthly_tax_escrow, monthly_insurance, monthly_pmi, monthly_pmi_hoa, due_day, extra_monthly_principal, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         for (const m of data.mortgages) {
           insMtg.run(
@@ -658,6 +676,7 @@ apiRouter.post('/security/restore-encrypted', (req, res) => {
             Number(m.monthly_pi || 0),
             Number(m.monthly_tax_escrow || 0),
             Number(m.monthly_insurance || 0),
+            Number(m.monthly_pmi || 0),
             Number(m.monthly_pmi_hoa || 0),
             Number(m.due_day || 1),
             Number(m.extra_monthly_principal || 0),
@@ -686,6 +705,60 @@ apiRouter.post('/security/restore-encrypted', (req, res) => {
             i.notes ? String(i.notes) : null,
             String(i.created_at || now),
             String(i.updated_at || now)
+          );
+        }
+      }
+      if (data.recurringOverrides) {
+        db.exec('DELETE FROM recurring_overrides');
+        const insRec = db.prepare(
+          'INSERT INTO recurring_overrides (store_name, status, cadence, custom_amount, billing_day, account_id, category, notes, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        );
+        for (const ro of data.recurringOverrides) {
+          insRec.run(
+            String(ro.store_name),
+            String(ro.status || 'active'),
+            String(ro.cadence || 'monthly'),
+            ro.custom_amount != null ? Number(ro.custom_amount) : null,
+            ro.billing_day != null ? Number(ro.billing_day) : null,
+            ro.account_id ? String(ro.account_id) : null,
+            ro.category ? String(ro.category) : null,
+            ro.notes ? String(ro.notes) : null,
+            String(ro.updated_at || now)
+          );
+        }
+      }
+      if (data.spendingCycles) {
+        db.exec('DELETE FROM spending_cycles');
+        const insCyc = db.prepare(
+          'INSERT INTO spending_cycles (id, name, mode, start_day, anchor_date, length_days, is_active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        );
+        for (const cy of data.spendingCycles) {
+          insCyc.run(
+            String(cy.id),
+            String(cy.name),
+            String(cy.mode || 'monthly_day'),
+            cy.start_day != null ? Number(cy.start_day) : 1,
+            cy.anchor_date ? String(cy.anchor_date) : null,
+            cy.length_days != null ? Number(cy.length_days) : 30,
+            Number(cy.is_active || 0),
+            String(cy.created_at || now)
+          );
+        }
+      }
+      if (data.amazonMatches) {
+        const insAm = db.prepare(
+          'INSERT OR IGNORE INTO amazon_matches (id, transaction_id, order_id, confidence, match_type, matched_amount, manual_override, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        );
+        for (const am of data.amazonMatches) {
+          insAm.run(
+            String(am.id),
+            String(am.transaction_id),
+            String(am.order_id),
+            Number(am.confidence || 0.9),
+            String(am.match_type || 'auto'),
+            Number(am.matched_amount || 0),
+            Number(am.manual_override || 0),
+            String(am.created_at || now)
           );
         }
       }
@@ -2737,6 +2810,7 @@ apiRouter.post('/mortgages', (req, res) => {
       monthlyPI: Number(b.monthlyPI || 0),
       monthlyTaxEscrow: Number(b.monthlyTaxEscrow || 0),
       monthlyInsurance: Number(b.monthlyInsurance || 0),
+      monthlyPmi: Number(b.monthlyPmi || 0),
       monthlyPmiHoa: Number(b.monthlyPmiHoa || 0),
       dueDay: b.dueDay ? Number(b.dueDay) : 1,
       extraMonthlyPrincipal: Number(b.extraMonthlyPrincipal || 0),
@@ -2765,6 +2839,7 @@ apiRouter.patch('/mortgages/:id', (req, res) => {
       ...(b.monthlyPI !== undefined ? { monthlyPI: Number(b.monthlyPI) } : {}),
       ...(b.monthlyTaxEscrow !== undefined ? { monthlyTaxEscrow: Number(b.monthlyTaxEscrow) } : {}),
       ...(b.monthlyInsurance !== undefined ? { monthlyInsurance: Number(b.monthlyInsurance) } : {}),
+      ...(b.monthlyPmi !== undefined ? { monthlyPmi: Number(b.monthlyPmi) } : {}),
       ...(b.monthlyPmiHoa !== undefined ? { monthlyPmiHoa: Number(b.monthlyPmiHoa) } : {}),
       ...(b.dueDay !== undefined ? { dueDay: Number(b.dueDay) } : {}),
       ...(b.extraMonthlyPrincipal !== undefined ? { extraMonthlyPrincipal: Number(b.extraMonthlyPrincipal) } : {}),
@@ -2796,6 +2871,8 @@ apiRouter.post('/mortgages/simulate', (req, res) => {
       interestRatePct,
       monthlyPI,
       extraMonthlyPrincipal: 0,
+      homeValue: Number(b.homeValue || 0),
+      monthlyPmi: Number(b.monthlyPmi || 0),
     });
     const accelerated = simulateMortgageAmortization({
       balance,
@@ -2804,6 +2881,8 @@ apiRouter.post('/mortgages/simulate', (req, res) => {
       extraMonthlyPrincipal: Number(b.extraMonthlyPrincipal || 0),
       extraAnnualLumpSum: Number(b.extraAnnualLumpSum || 0),
       oneTimeLumpSum: Number(b.oneTimeLumpSum || 0),
+      homeValue: Number(b.homeValue || 0),
+      monthlyPmi: Number(b.monthlyPmi || 0),
     });
     res.json({
       baseline,
@@ -2811,6 +2890,7 @@ apiRouter.post('/mortgages/simulate', (req, res) => {
       monthsSaved: Math.max(0, baseline.monthsToPayoff - accelerated.monthsToPayoff),
       yearsSaved: Math.round(Math.max(0, (baseline.monthsToPayoff - accelerated.monthsToPayoff) / 12) * 100) / 100,
       interestSaved: Math.round(Math.max(0, baseline.totalInterestPaid - accelerated.totalInterestPaid) * 100) / 100,
+      pmiSaved: Math.round(Math.max(0, baseline.totalPmiPaid - accelerated.totalPmiPaid) * 100) / 100,
     });
   } catch (err) {
     res.status(400).json({ error: (err as Error).message });

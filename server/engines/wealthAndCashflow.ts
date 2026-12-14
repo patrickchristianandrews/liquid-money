@@ -1,4 +1,4 @@
-import { getDb, logAudit } from '../db/database.js';
+import { getDb, getMeta, logAudit } from '../db/database.js';
 import { computeRecurringSubscriptions } from './advanced.js';
 
 function round2(n: number): number {
@@ -179,10 +179,12 @@ export function projectRetirementGrowth(
     monthlyEmployer: number;
     expectedReturnPct: number;
   }>,
-  years = 30
+  years = 30,
+  inflationPct = 0
 ): RetirementProjectionPoint[] {
   const safeYears = Math.max(1, Math.min(50, Math.round(years)));
   const startingPrincipal = plans.reduce((s, p) => s + Math.max(0, safeNum(p.balance, 0)), 0);
+  const infl = Math.max(0, Math.min(0.15, safeNum(inflationPct, 0) / 100));
 
   const balances = plans.map((p) => Math.max(0, safeNum(p.balance, 0)));
   const empCum = plans.map(() => 0);
@@ -203,8 +205,10 @@ export function projectRetirementGrowth(
     for (let m = 0; m < 12; m++) {
       for (let idx = 0; idx < plans.length; idx++) {
         const p = plans[idx];
-        const annualRate = Math.max(-0.5, Math.min(0.3, safeNum(p.expectedReturnPct, 0) / 100));
-        const monthlyRate = annualRate / 12;
+        const nominalAnnual = Math.max(-0.5, Math.min(0.3, safeNum(p.expectedReturnPct, 0) / 100));
+        // Exact Fisher real rate when adjusting for inflation, compounded at true effective monthly rate
+        const effectiveAnnual = infl > 0 ? (1 + nominalAnnual) / (1 + infl) - 1 : nominalAnnual;
+        const monthlyRate = Math.pow(1 + effectiveAnnual, 1 / 12) - 1;
         const emp = Math.max(0, safeNum(p.monthlyEmployee, 0));
         const match = Math.max(0, safeNum(p.monthlyEmployer, 0));
         balances[idx] = balances[idx] * (1 + monthlyRate) + emp + match;
@@ -344,15 +348,14 @@ export function computeRetirementHub() {
       ? round2(plans.reduce((s, p) => s + p.expected_return_pct, 0) / plans.length)
       : 7.0;
 
-  const projectionSeries = projectRetirementGrowth(
-    plans.map((p) => ({
-      balance: p.balance,
-      monthlyEmployee: p.monthlyEmployee,
-      monthlyEmployer: p.monthlyEmployer,
-      expectedReturnPct: p.expected_return_pct,
-    })),
-    30
-  );
+  const projInput = plans.map((p) => ({
+    balance: p.balance,
+    monthlyEmployee: p.monthlyEmployee,
+    monthlyEmployer: p.monthlyEmployer,
+    expectedReturnPct: p.expected_return_pct,
+  }));
+  const projectionSeries = projectRetirementGrowth(projInput, 30, 0);
+  const realProjectionSeries = projectRetirementGrowth(projInput, 30, 3.0);
 
   // Aggregate 2026 IRS buckets, honoring per-plan custom limits (e.g. Family HSA $8,750 or Age 50+ catch-up)
   const k401Plans = plans.filter((p) => p.account_type === '401k' || p.account_type === '403b');
@@ -408,6 +411,7 @@ export function computeRetirementHub() {
       },
     },
     projectionSeries,
+    realProjectionSeries,
   };
 }
 
@@ -632,6 +636,7 @@ export interface MortgageRow {
   monthly_pi: number;
   monthly_tax_escrow: number;
   monthly_insurance: number;
+  monthly_pmi?: number;
   monthly_pmi_hoa: number;
   due_day: number;
   extra_monthly_principal: number;
@@ -689,12 +694,16 @@ export interface MortgageAnnualRow {
 
 export interface MortgageSimulationResult {
   negativeAmortization: boolean;
+  paidOff: boolean;
   monthsToPayoff: number;
   yearsToPayoff: number;
-  payoffDate: string;
+  payoffDate: string | null;
   totalInterestPaid: number;
   totalPrincipalPaid: number;
   totalPaid: number;
+  totalPmiPaid: number;
+  pmiDropOffDate: string | null;
+  pmiRequest80Date: string | null;
   next24Months: MortgageScheduleRow[];
   annualSchedule: MortgageAnnualRow[];
   balanceCurve: Array<{ monthIndex: number; date: string; balance: number }>;
@@ -707,6 +716,8 @@ export function simulateMortgageAmortization(params: {
   extraMonthlyPrincipal?: number;
   extraAnnualLumpSum?: number;
   oneTimeLumpSum?: number;
+  homeValue?: number;
+  monthlyPmi?: number;
   startYear?: number;
   startMonthZeroIdx?: number;
 }): MortgageSimulationResult {
@@ -720,17 +731,25 @@ export function simulateMortgageAmortization(params: {
   const extraMonthly = Math.max(0, safeNum(params.extraMonthlyPrincipal, 0));
   const extraAnnual = Math.max(0, safeNum(params.extraAnnualLumpSum, 0));
   const oneTime = Math.max(0, safeNum(params.oneTimeLumpSum, 0));
+  const homeVal = Math.max(0, safeNum(params.homeValue, 0));
+  const pmiMonthly = Math.max(0, safeNum(params.monthlyPmi, 0));
+  const pmiAutoDropThreshold = homeVal > 0 ? homeVal * 0.78 : 0;
+  const pmiRequestThreshold = homeVal > 0 ? homeVal * 0.8 : 0;
 
   const startYm = addMonthsToDate(startYear, startMonthZeroIdx, 0);
   if (initialBalance <= 0) {
     return {
       negativeAmortization: false,
+      paidOff: true,
       monthsToPayoff: 0,
       yearsToPayoff: 0,
       payoffDate: startYm,
       totalInterestPaid: 0,
       totalPrincipalPaid: 0,
       totalPaid: 0,
+      totalPmiPaid: 0,
+      pmiDropOffDate: null,
+      pmiRequest80Date: null,
       next24Months: [],
       annualSchedule: [],
       balanceCurve: [{ monthIndex: 0, date: startYm, balance: 0 }],
@@ -751,20 +770,28 @@ export function simulateMortgageAmortization(params: {
     balanceCurve.push({ monthIndex: 0, date: startYm, balance: round2(bal) });
   }
 
-  let totalInterest = 0;
-  let totalPrincipal = appliedOneTime;
+  let totalInterestPaid = 0;
+  let totalPrincipalPaid = appliedOneTime;
+  let totalCashPaid = appliedOneTime;
+  let totalPmiPaid = 0;
+  let pmiDropOffDate: string | null = pmiMonthly > 0 && homeVal > 0 && bal <= pmiAutoDropThreshold ? startYm : null;
+  let pmiRequest80Date: string | null = pmiMonthly > 0 && homeVal > 0 && bal <= pmiRequestThreshold ? startYm : null;
   let monthIdx = 0;
-  const maxMonths = 600;
+  const maxMonths = negativeAmortization ? 360 : 600;
 
   if (bal <= 0.01) {
     return {
       negativeAmortization: false,
+      paidOff: true,
       monthsToPayoff: 0,
       yearsToPayoff: 0,
       payoffDate: startYm,
       totalInterestPaid: 0,
-      totalPrincipalPaid: round2(totalPrincipal),
-      totalPaid: round2(totalPrincipal),
+      totalPrincipalPaid: round2(totalPrincipalPaid),
+      totalPaid: round2(totalCashPaid),
+      totalPmiPaid: 0,
+      pmiDropOffDate: pmiMonthly > 0 ? startYm : null,
+      pmiRequest80Date: pmiMonthly > 0 ? startYm : null,
       next24Months: [],
       annualSchedule: [
         {
@@ -782,81 +809,60 @@ export function simulateMortgageAmortization(params: {
     };
   }
 
+  // Unified cash waterfall: pay accrued interest first, capitalize any shortfall, apply remainder to principal.
   while (bal > 0.01 && monthIdx < maxMonths) {
     monthIdx += 1;
     const ym = addMonthsToDate(startYear, startMonthZeroIdx, monthIdx - 1);
     const calYear = Number(ym.slice(0, 4));
+    if (pmiMonthly > 0 && (homeVal <= 0 || bal > pmiAutoDropThreshold)) {
+      totalPmiPaid += pmiMonthly;
+    }
+
     const interest = bal * monthlyRate;
     const annualBonus = extraAnnual > 0 && monthIdx % 12 === 0 ? extraAnnual : 0;
     const monthOneTime = monthIdx === 1 ? appliedOneTime : 0;
+    const desiredCash = scheduledPI + extraMonthly + annualBonus;
 
-    if (negativeAmortization) {
-      const totalPaymentThisMonth = scheduledPI + extraMonthly + annualBonus;
-      const shortfall = Math.max(0, interest - totalPaymentThisMonth);
-      const netPrin = Math.min(bal, Math.max(0, totalPaymentThisMonth - interest));
-      bal = Math.max(0, bal + shortfall - netPrin);
-      totalInterest += interest;
-      totalPrincipal += netPrin;
+    // Total needed to pay off in full this month
+    const payoffNeed = bal + interest;
+    const actualCash = Math.min(desiredCash, payoffNeed);
+    const interestCovered = Math.min(actualCash, interest);
+    const interestShortfall = Math.max(0, interest - actualCash);
+    const totalPrincipalReduction = Math.max(0, actualCash - interestCovered);
 
-      if (monthIdx <= 24) {
-        next24Months.push({
-          monthIndex: monthIdx,
-          date: ym,
-          scheduledPI: round2(scheduledPI),
-          interestPaid: round2(interest),
-          scheduledPrincipal: 0,
-          extraPrincipal: round2(extraMonthly + annualBonus + monthOneTime),
-          totalPrincipal: round2(netPrin + monthOneTime),
-          endingBalance: round2(bal),
-        });
-      }
+    // Split principal reduction between scheduled P&I portion and extra portion
+    const schedPortionAfterInterest = Math.max(0, Math.min(scheduledPI, actualCash) - interestCovered);
+    let actualSchedPrincipal = Math.min(totalPrincipalReduction, schedPortionAfterInterest);
+    const actualExtraPrincipal = Math.max(0, totalPrincipalReduction - actualSchedPrincipal);
 
-      const yr = annualMap.get(calYear) || {
-        year: calYear,
-        principalPaid: 0,
-        extraPrincipalPaid: 0,
-        interestPaid: 0,
-        endingBalance: round2(bal),
-      };
-      yr.extraPrincipalPaid = round2(yr.extraPrincipalPaid + netPrin + monthOneTime);
-      yr.interestPaid = round2(yr.interestPaid + interest);
-      yr.endingBalance = round2(bal);
-      annualMap.set(calYear, yr);
-
-      if (monthIdx % 12 === 0) {
-        balanceCurve.push({ monthIndex: monthIdx, date: ym, balance: round2(bal) });
-      }
-      if (monthIdx >= 360) break;
-      continue;
-    }
-
-    // Standard amortizing month
-    const rawSchedPrincipal = Math.max(0, scheduledPI - interest);
-    let actualSchedPrincipal = Math.min(bal, rawSchedPrincipal);
-    bal = Math.max(0, bal - actualSchedPrincipal);
-
-    const desiredExtra = extraMonthly + annualBonus;
-    const actualExtra = Math.min(bal, desiredExtra);
-    bal = Math.max(0, bal - actualExtra);
+    bal = Math.max(0, bal + interestShortfall - totalPrincipalReduction);
 
     // Fold tiny final-month rounding dust ($2–$5 from 2-decimal rounded P&I) into final payment
-    if (bal > 0 && bal <= Math.max(5, scheduledPI * 0.01)) {
-      actualSchedPrincipal += bal;
+    let dustPaid = 0;
+    if (interestShortfall === 0 && bal > 0 && bal <= Math.max(5, scheduledPI * 0.01)) {
+      dustPaid = bal;
+      actualSchedPrincipal += dustPaid;
       bal = 0;
     }
 
-    const monthPrincipal = actualSchedPrincipal + actualExtra;
-    totalInterest += interest;
-    totalPrincipal += monthPrincipal;
+    if (pmiMonthly > 0 && homeVal > 0) {
+      if (!pmiRequest80Date && bal <= pmiRequestThreshold) pmiRequest80Date = ym;
+      if (!pmiDropOffDate && bal <= pmiAutoDropThreshold) pmiDropOffDate = ym;
+    }
+
+    const monthPrincipal = actualSchedPrincipal + actualExtraPrincipal;
+    totalInterestPaid += interestCovered;
+    totalPrincipalPaid += monthPrincipal;
+    totalCashPaid += actualCash + dustPaid;
 
     if (monthIdx <= 24) {
       next24Months.push({
         monthIndex: monthIdx,
         date: ym,
-        scheduledPI: round2(actualSchedPrincipal + interest),
-        interestPaid: round2(interest),
+        scheduledPI: round2(Math.min(scheduledPI, actualCash) + dustPaid),
+        interestPaid: round2(interestCovered),
         scheduledPrincipal: round2(actualSchedPrincipal),
-        extraPrincipal: round2(actualExtra + monthOneTime),
+        extraPrincipal: round2(actualExtraPrincipal + monthOneTime),
         totalPrincipal: round2(monthPrincipal + monthOneTime),
         endingBalance: round2(bal),
       });
@@ -870,8 +876,8 @@ export function simulateMortgageAmortization(params: {
       endingBalance: round2(bal),
     };
     yr.principalPaid = round2(yr.principalPaid + actualSchedPrincipal);
-    yr.extraPrincipalPaid = round2(yr.extraPrincipalPaid + actualExtra + monthOneTime);
-    yr.interestPaid = round2(yr.interestPaid + interest);
+    yr.extraPrincipalPaid = round2(yr.extraPrincipalPaid + actualExtraPrincipal + monthOneTime);
+    yr.interestPaid = round2(yr.interestPaid + interestCovered);
     yr.endingBalance = round2(bal);
     annualMap.set(calYear, yr);
 
@@ -880,16 +886,21 @@ export function simulateMortgageAmortization(params: {
     }
   }
 
-  const payoffDate = addMonthsToDate(startYear, startMonthZeroIdx, Math.max(0, monthIdx - 1));
+  const paidOff = bal <= 0.01;
+  const payoffDate = paidOff ? addMonthsToDate(startYear, startMonthZeroIdx, Math.max(0, monthIdx - 1)) : null;
 
   return {
     negativeAmortization,
+    paidOff,
     monthsToPayoff: monthIdx,
     yearsToPayoff: round2(monthIdx / 12),
     payoffDate,
-    totalInterestPaid: round2(totalInterest),
-    totalPrincipalPaid: round2(totalPrincipal),
-    totalPaid: round2(totalInterest + totalPrincipal),
+    totalInterestPaid: round2(totalInterestPaid),
+    totalPrincipalPaid: round2(totalPrincipalPaid),
+    totalPaid: round2(totalCashPaid),
+    totalPmiPaid: round2(totalPmiPaid),
+    pmiDropOffDate,
+    pmiRequest80Date,
     next24Months,
     annualSchedule: Array.from(annualMap.values()),
     balanceCurve,
@@ -911,10 +922,11 @@ export function computeMortgageHub() {
     const monthlyPI = safeNum(m.monthly_pi, 0) > 0 ? round2(safeNum(m.monthly_pi, 0)) : computedPI;
     const taxEscrow = Math.max(0, round2(safeNum(m.monthly_tax_escrow, 0)));
     const insurance = Math.max(0, round2(safeNum(m.monthly_insurance, 0)));
+    const pmi = Math.max(0, round2(safeNum(m.monthly_pmi, 0)));
     const pmiHoa = Math.max(0, round2(safeNum(m.monthly_pmi_hoa, 0)));
     const extraMonthly = Math.max(0, round2(safeNum(m.extra_monthly_principal, 0)));
 
-    const monthlyEscrowTotal = round2(taxEscrow + insurance + pmiHoa);
+    const monthlyEscrowTotal = round2(taxEscrow + insurance + pmi + pmiHoa);
     const totalMonthlyPayment = round2(monthlyPI + monthlyEscrowTotal);
     const totalMonthlyWithExtra = round2(totalMonthlyPayment + extraMonthly);
 
@@ -935,6 +947,8 @@ export function computeMortgageHub() {
       interestRatePct: rate,
       monthlyPI,
       extraMonthlyPrincipal: 0,
+      homeValue,
+      monthlyPmi: pmi,
     });
 
     const accelerated =
@@ -944,6 +958,8 @@ export function computeMortgageHub() {
             interestRatePct: rate,
             monthlyPI,
             extraMonthlyPrincipal: extraMonthly,
+            homeValue,
+            monthlyPmi: pmi,
           })
         : baseline;
 
@@ -957,6 +973,7 @@ export function computeMortgageHub() {
       monthlyPI,
       monthlyTaxEscrow: taxEscrow,
       monthlyInsurance: insurance,
+      monthlyPmi: pmi,
       monthlyPmiHoa: pmiHoa,
       monthlyEscrowTotal,
       totalMonthlyPayment,
@@ -969,6 +986,7 @@ export function computeMortgageHub() {
         interest: interestThisMonth,
         taxEscrow,
         insurance,
+        pmi,
         pmiHoa,
         principalPctOfPI,
         interestPctOfPI,
@@ -982,6 +1000,7 @@ export function computeMortgageHub() {
         monthsSaved: Math.max(0, baseline.monthsToPayoff - accelerated.monthsToPayoff),
         yearsSaved: round2(Math.max(0, (baseline.monthsToPayoff - accelerated.monthsToPayoff) / 12)),
         interestSaved: round2(Math.max(0, baseline.totalInterestPaid - accelerated.totalInterestPaid)),
+        pmiSaved: round2(Math.max(0, baseline.totalPmiPaid - accelerated.totalPmiPaid)),
       },
     };
   });
@@ -1024,6 +1043,7 @@ export function upsertMortgage(input: {
   monthlyPI?: number;
   monthlyTaxEscrow?: number;
   monthlyInsurance?: number;
+  monthlyPmi?: number;
   monthlyPmiHoa?: number;
   dueDay?: number;
   extraMonthlyPrincipal?: number;
@@ -1088,6 +1108,10 @@ export function upsertMortgage(input: {
       0,
       round2(input.monthlyInsurance !== undefined ? safeNum(input.monthlyInsurance, 0) : existing?.monthly_insurance ?? 0)
     );
+    const monthlyPmi = Math.max(
+      0,
+      round2(input.monthlyPmi !== undefined ? safeNum(input.monthlyPmi, 0) : existing?.monthly_pmi ?? 0)
+    );
     const monthlyPmiHoa = Math.max(
       0,
       round2(input.monthlyPmiHoa !== undefined ? safeNum(input.monthlyPmiHoa, 0) : existing?.monthly_pmi_hoa ?? 0)
@@ -1105,7 +1129,7 @@ export function upsertMortgage(input: {
       )
     );
     const notes = input.notes !== undefined ? input.notes : existing?.notes ?? null;
-    const totalPiti = round2(monthlyPI + monthlyTaxEscrow + monthlyInsurance + monthlyPmiHoa);
+    const totalPiti = round2(monthlyPI + monthlyTaxEscrow + monthlyInsurance + monthlyPmi + monthlyPmiHoa);
 
     let accountId = existing?.account_id ?? null;
     let propertyAccountId = existing?.property_account_id ?? null;
@@ -1171,7 +1195,7 @@ export function upsertMortgage(input: {
         `UPDATE mortgages
          SET account_id = ?, property_account_id = ?, name = ?, lender = ?, home_value = ?,
              original_balance = ?, balance = ?, interest_rate = ?, maturity_date = ?, term_months = ?,
-             monthly_pi = ?, monthly_tax_escrow = ?, monthly_insurance = ?, monthly_pmi_hoa = ?,
+             monthly_pi = ?, monthly_tax_escrow = ?, monthly_insurance = ?, monthly_pmi = ?, monthly_pmi_hoa = ?,
              due_day = ?, extra_monthly_principal = ?, notes = ?, updated_at = ?
          WHERE id = ?`
       ).run(
@@ -1188,6 +1212,7 @@ export function upsertMortgage(input: {
         monthlyPI,
         monthlyTaxEscrow,
         monthlyInsurance,
+        monthlyPmi,
         monthlyPmiHoa,
         dueDay,
         extraMonthlyPrincipal,
@@ -1204,8 +1229,8 @@ export function upsertMortgage(input: {
       `INSERT INTO mortgages (
         id, account_id, property_account_id, name, lender, home_value, original_balance, balance,
         interest_rate, maturity_date, term_months, monthly_pi, monthly_tax_escrow, monthly_insurance,
-        monthly_pmi_hoa, due_day, extra_monthly_principal, notes, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        monthly_pmi, monthly_pmi_hoa, due_day, extra_monthly_principal, notes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id,
       accountId,
@@ -1221,6 +1246,7 @@ export function upsertMortgage(input: {
       monthlyPI,
       monthlyTaxEscrow,
       monthlyInsurance,
+      monthlyPmi,
       monthlyPmiHoa,
       dueDay,
       extraMonthlyPrincipal,
@@ -1463,9 +1489,20 @@ export function computeCashflowHub() {
     plannedMonthlyIncoming > 0 ? 'planned' : actualMonthlyAvgIncome > 0 ? 'ledger_avg' : 'none';
   const effectiveMonthlyIncoming = incomeBasis === 'planned' ? plannedMonthlyIncoming : actualMonthlyAvgIncome;
 
+  // Load paid-status map for current month so CashflowView supports 1-tap "Mark Paid"
+  let paidMap: Record<string, boolean> = {};
+  try {
+    const rawPaid = getMeta('bill_paid_map');
+    if (rawPaid) paidMap = JSON.parse(rawPaid) as Record<string, boolean>;
+  } catch {
+    paidMap = {};
+  }
+
   // 3. Fixed Monthly Bills = Mortgages + Bill Reminders + Active Subscriptions (strictly deduplicated)
   const fixedBills: Array<{
     id: string;
+    billKey: string;
+    paidThisMonth: boolean;
     name: string;
     category: string;
     source: 'mortgage' | 'bill' | 'subscription';
@@ -1486,8 +1523,11 @@ export function computeCashflowHub() {
     const key = normKey(m.name);
     if (key.length >= 4) seenBillKeys.add(key);
     seenBillKeys.add('mortgage');
+    const billKey = `mtg:${m.id}`;
     fixedBills.push({
       id: m.id,
+      billKey,
+      paidThisMonth: Boolean(paidMap[`${billKey}:${ymNow}`]),
       name: m.name,
       category: 'Housing / Mortgage',
       source: 'mortgage',
@@ -1496,7 +1536,7 @@ export function computeCashflowHub() {
       monthlyAmount: m.totalMonthlyPayment,
       dueDay: m.due_day,
       autopay: true,
-      notes: `P&I $${m.monthlyPI.toFixed(0)} + Escrow $${m.monthlyEscrowTotal.toFixed(0)}`,
+      notes: `Loan (P&I) $${m.monthlyPI.toFixed(0)} + Escrow $${m.monthlyEscrowTotal.toFixed(0)}`,
     });
   }
 
@@ -1523,8 +1563,11 @@ export function computeCashflowHub() {
     }
     if (key.length >= 4) seenBillKeys.add(key);
     const monthlyAmount = round2(normalizeCadenceToMonthly(b.amount, b.cadence, b.due_date));
+    const billKey = `manual:${b.id}`;
     fixedBills.push({
       id: b.id,
+      billKey,
+      paidThisMonth: Boolean(paidMap[`${billKey}:${ymNow}`]),
       name: b.name,
       category: b.category || 'Bills & Utilities',
       source: 'bill',
@@ -1554,8 +1597,11 @@ export function computeCashflowHub() {
     if (dup) continue;
     if (key.length >= 4) seenBillKeys.add(key);
     const parsedDay = Number(sub.nextEstimatedDate?.slice(8, 10));
+    const billKey = `sub:${sub.storeName.toLowerCase()}`;
     fixedBills.push({
       id: `sub-${key}`,
+      billKey,
+      paidThisMonth: Boolean(paidMap[`${billKey}:${ymNow}`]),
       name: sub.storeName,
       category: sub.category || 'Subscriptions',
       source: 'subscription',
@@ -1570,20 +1616,23 @@ export function computeCashflowHub() {
 
   const monthlyFixedBills = round2(fixedBills.reduce((s, b) => s + b.monthlyAmount, 0));
 
-  // 4. Everyday Variable Spend (debits excluding transfers, Card Payment, isolated plans, & tracked fixed bills)
+  // 4. Everyday Variable Spend (debits minus refunds, excluding transfers, Card Payment, isolated plans, & tracked fixed bills)
   const spendRows = db
     .prepare(
-      `SELECT id, date, amount, store_name, merchant_name, category
+      `SELECT id, date, amount, direction, store_name, merchant_name, category
        FROM transactions
        WHERE date >= ?
-         AND direction = 'debit'
          AND is_isolated = 0
-         AND category NOT IN ('Transfer', 'Card Payment', 'Credit Card Payment', 'Payment', 'Income')`
+         AND (
+           (direction = 'debit' AND category NOT IN ('Transfer', 'Card Payment', 'Credit Card Payment', 'Payment', 'Income'))
+           OR (direction = 'credit' AND category = 'Refund')
+         )`
     )
     .all(ninetyDaysAgo) as unknown as Array<{
     id: string;
     date: string;
     amount: number;
+    direction: string;
     store_name: string;
     merchant_name: string;
     category: string;
@@ -1603,13 +1652,29 @@ export function computeCashflowHub() {
     fixedCategorySkip.add('housing');
   }
 
+  // Category-aware amount match for generic preset bills (e.g. "Auto Insurance" vs "GEICO" transaction in Insurance)
+  const fixedBillsByCat = new Map<string, number[]>();
+  for (const b of fixedBills) {
+    const c = b.category.toLowerCase();
+    const arr = fixedBillsByCat.get(c) || [];
+    arr.push(b.amount);
+    fixedBillsByCat.set(c, arr);
+  }
+
   const varByCat = new Map<string, number>();
   let earliestSpendDate: string | null = null;
-  let totalVar90 = 0;
+  let totalRefunds90 = 0;
   let loggedSpendThisMonth = 0;
+  let loggedRefundsThisMonth = 0;
 
   for (const tx of spendRows) {
     const absAmt = Math.abs(safeNum(tx.amount, 0));
+    if (tx.direction === 'credit' && tx.category === 'Refund') {
+      totalRefunds90 += absAmt;
+      if (tx.date.slice(0, 7) === ymNow) loggedRefundsThisMonth += absAmt;
+      continue;
+    }
+
     if (!earliestSpendDate || tx.date < earliestSpendDate) {
       earliestSpendDate = tx.date;
     }
@@ -1630,25 +1695,45 @@ export function computeCashflowHub() {
         }
       }
     }
+    if (!isTrackedFixed) {
+      const catMatches = fixedBillsByCat.get(catLower) || [];
+      if (catMatches.some((amt) => amt > 0 && Math.abs(absAmt - amt) / amt <= 0.25)) {
+        isTrackedFixed = true;
+      }
+    }
     if (isTrackedFixed) continue;
 
-    totalVar90 += absAmt;
     const cat = tx.category || 'Uncategorized';
     varByCat.set(cat, (varByCat.get(cat) || 0) + absAmt);
   }
 
+  const rawVar90 = Array.from(varByCat.values()).reduce((s, v) => s + v, 0);
+  const netVar90 = Math.max(0, rawVar90 - totalRefunds90);
   const spendDivisor = elapsedMonthsWithinWindow(earliestSpendDate, now);
-  const monthlyVariableSpend = round2(totalVar90 / spendDivisor);
+  const monthlyVariableSpend = round2(netVar90 / spendDivisor);
   const variableCategories = Array.from(varByCat.entries())
     .map(([category, sum]) => ({
       category,
       monthlyAvg: round2(sum / spendDivisor),
     }))
     .sort((a, b) => b.monthlyAvg - a.monthlyAvg);
+  if (totalRefunds90 > 0) {
+    variableCategories.push({
+      category: 'Refunds & Credits',
+      monthlyAvg: -round2(Math.min(rawVar90, totalRefunds90) / spendDivisor),
+    });
+  }
+  loggedSpendThisMonth = Math.max(0, loggedSpendThisMonth - loggedRefundsThisMonth);
 
-  // 5. Retirement monthly contributions (shown alongside savings, not double-counted as spending)
+  // 5. Retirement monthly contributions: separate pre-tax payroll deferrals (401k/403b/HSA) from post-tax accounts
+  //    so total savings rate never double-counts post-tax investing or exceeds 100% by omitting pre-tax from denominator!
   const retHub = computeRetirementHub();
   const monthlyRetirementContrib = retHub.summary.totalMonthlyEmployee;
+  const payrollPreTaxDeferrals = round2(
+    retHub.plans
+      .filter((p) => p.account_type === '401k' || p.account_type === '403b' || p.account_type === 'hsa')
+      .reduce((s, p) => s + p.monthlyEmployee, 0)
+  );
 
   const totalMonthlyOutflow = round2(monthlyFixedBills + monthlyVariableSpend);
   const monthlyNetSurplus = round2(effectiveMonthlyIncoming - totalMonthlyOutflow);
@@ -1656,7 +1741,9 @@ export function computeCashflowHub() {
     effectiveMonthlyIncoming > 0 ? round2((monthlyNetSurplus / effectiveMonthlyIncoming) * 100) : null;
   const totalSavingsRateWithRetirementPct =
     effectiveMonthlyIncoming > 0
-      ? round2(((monthlyNetSurplus + monthlyRetirementContrib) / effectiveMonthlyIncoming) * 100)
+      ? round2(
+          ((monthlyNetSurplus + payrollPreTaxDeferrals) / (effectiveMonthlyIncoming + payrollPreTaxDeferrals)) * 100
+        )
       : null;
   const spendRatioPct =
     effectiveMonthlyIncoming > 0 ? round2((totalMonthlyOutflow / effectiveMonthlyIncoming) * 100) : null;

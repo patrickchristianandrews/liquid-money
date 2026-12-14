@@ -123,7 +123,9 @@ async function sha256Hex(text: string): Promise<string> {
 async function saveSessionResume(s: ActiveVaultSession): Promise<void> {
   try {
     const raw = new Uint8Array(await crypto.subtle.exportKey('raw', s.key));
-    const expiresAt = Date.now() + Math.max(5, s.autoLockMinutes) * 60 * 1000;
+    const ttlMs =
+      s.autoLockMinutes === 0 ? 30 * 24 * 60 * 60 * 1000 : Math.max(5, s.autoLockMinutes) * 60 * 1000;
+    const expiresAt = Date.now() + ttlMs;
     sessionStorage.setItem(
       SESSION_RESUME_KEY,
       JSON.stringify({ username: s.username, keyB64: toB64(raw), expiresAt })
@@ -469,6 +471,7 @@ function initSchema(db: BrowserDatabaseSync): void {
       monthly_pi REAL NOT NULL DEFAULT 0,
       monthly_tax_escrow REAL NOT NULL DEFAULT 0,
       monthly_insurance REAL NOT NULL DEFAULT 0,
+      monthly_pmi REAL NOT NULL DEFAULT 0,
       monthly_pmi_hoa REAL NOT NULL DEFAULT 0,
       due_day INTEGER NOT NULL DEFAULT 1,
       extra_monthly_principal REAL NOT NULL DEFAULT 0,
@@ -520,6 +523,7 @@ function initSchema(db: BrowserDatabaseSync): void {
   safeAlter('ALTER TABLE transactions ADD COLUMN is_ungrouped INTEGER NOT NULL DEFAULT 0');
   safeAlter('ALTER TABLE transactions ADD COLUMN previous_store_name TEXT');
   safeAlter('ALTER TABLE transactions ADD COLUMN plan_intent TEXT');
+  safeAlter('ALTER TABLE mortgages ADD COLUMN monthly_pmi REAL NOT NULL DEFAULT 0');
   safeAlter('CREATE INDEX IF NOT EXISTS idx_tx_tax ON transactions(tax_tag)');
 }
 
@@ -596,25 +600,33 @@ export async function persistActiveVault(force = false): Promise<void> {
     const bytes = snapSession.db.exportBytes();
     snapSession.db.markClean();
 
-    const existing = await idbGetVault(snapSession.username);
-    const { ivB64, ciphertextB64 } = await encryptBytes(snapSession.key, bytes);
-    const verifierEnc = await encryptBytes(
-      snapSession.key,
-      new TextEncoder().encode(`liquid-money-ok:${snapSession.username}`)
-    );
+    try {
+      const existing = await idbGetVault(snapSession.username);
+      const { ivB64, ciphertextB64 } = await encryptBytes(snapSession.key, bytes);
+      const verifierEnc = await encryptBytes(
+        snapSession.key,
+        new TextEncoder().encode(`liquid-money-ok:${snapSession.username}`)
+      );
 
-    await idbPutVault({
-      username: snapSession.username,
-      displayName: snapSession.displayName,
-      saltB64: toB64(snapSession.salt),
-      ivB64,
-      ciphertextB64,
-      verifierB64: JSON.stringify(verifierEnc),
-      passkeys: existing?.passkeys || [],
-      createdAt: snapSession.createdAt,
-      updatedAt: new Date().toISOString(),
-    });
-    await saveSessionResume(snapSession);
+      await idbPutVault({
+        username: snapSession.username,
+        displayName: snapSession.displayName,
+        saltB64: toB64(snapSession.salt),
+        ivB64,
+        ciphertextB64,
+        verifierB64: JSON.stringify(verifierEnc),
+        passkeys: existing?.passkeys || [],
+        createdAt: snapSession.createdAt,
+        updatedAt: new Date().toISOString(),
+      });
+      // Guard against post-lock session-resume key resurrection
+      if (activeSession === snapSession) {
+        await saveSessionResume(snapSession);
+      }
+    } catch (err) {
+      snapSession.db.markDirty();
+      throw err;
+    }
   };
   persistQueue = persistQueue.then(run, run);
   return persistQueue;
@@ -879,31 +891,84 @@ export async function unlockBrowserVaultWithPasskey(
 export function setBrowserAutoLockMinutes(minutes: number): void {
   const s = getActiveSession();
   if (!s) throw new Error('Vault is locked.');
-  const clamped = Math.max(1, Math.min(240, Math.round(minutes)));
+  const num = Number(minutes);
+  if (!Number.isFinite(num) || num < 0) throw new Error('Auto-lock minutes must be 0 or greater.');
+  const clamped = num === 0 ? 0 : Math.max(1, Math.min(240, Math.round(num)));
   s.autoLockMinutes = clamped;
   setMeta('auto_lock_minutes', String(clamped));
 }
 
 export async function changeBrowserPassphrase(currentPassphrase: string, newPassphrase: string): Promise<void> {
-  const s = getActiveSession();
-  if (!s) throw new Error('Vault is locked.');
-  if (!newPassphrase || newPassphrase.length < 10) {
-    throw new Error('New passphrase must be at least 10 characters.');
-  }
-  const rec = await idbGetVault(s.username);
-  if (!rec) throw new Error('Vault record missing.');
-  // Verify current passphrase first
-  const testKey = await deriveAesKey(currentPassphrase, fromB64(rec.saltB64));
-  try {
-    await decryptBytes(testKey, rec.ivB64, rec.ciphertextB64);
-  } catch {
-    throw new Error('Current passphrase is incorrect.');
-  }
+  const rotate = async () => {
+    const s = getActiveSession();
+    if (!s) throw new Error('Vault is locked.');
+    if (!newPassphrase || newPassphrase.length < 10) {
+      throw new Error('New passphrase must be at least 10 characters.');
+    }
+    const rec = await idbGetVault(s.username);
+    if (!rec) throw new Error('Vault record missing.');
+    // Verify current passphrase first
+    const testKey = await deriveAesKey(currentPassphrase, fromB64(rec.saltB64));
+    try {
+      await decryptBytes(testKey, rec.ivB64, rec.ciphertextB64);
+    } catch {
+      throw new Error('Current passphrase is incorrect.');
+    }
 
-  const newSalt = crypto.getRandomValues(new Uint8Array(16));
-  const newKey = await deriveAesKey(newPassphrase, newSalt);
-  s.salt = newSalt;
-  s.key = newKey;
-  logAudit('PASSPHRASE_CHANGED', 'Re-encrypted local vault with new passphrase');
-  await persistActiveVault(true);
+    const newSalt = crypto.getRandomValues(new Uint8Array(16));
+    const newKey = await deriveAesKey(newPassphrase, newSalt);
+
+    // Re-encrypt all stored vault_secrets (Plaid / SimpleFIN tokens) with the new master key
+    const secretRows = s.db
+      .prepare('SELECT id, encrypted_payload FROM vault_secrets')
+      .all() as unknown as Array<{ id: string; encrypted_payload: string }>;
+    const reencrypted: Array<{ id: string; payload: string }> = [];
+    for (const row of secretRows) {
+      try {
+        const env = JSON.parse(row.encrypted_payload) as { iv: string; ct: string };
+        const plainBytes = await decryptBytes(s.key, env.iv, env.ct);
+        const nextEnc = await encryptBytes(newKey, plainBytes);
+        reencrypted.push({
+          id: row.id,
+          payload: JSON.stringify({ v: 1, alg: 'AES-256-GCM', iv: nextEnc.ivB64, ct: nextEnc.ciphertextB64 }),
+        });
+      } catch {
+        // Skip malformed secret
+      }
+    }
+    const now = new Date().toISOString();
+    for (const item of reencrypted) {
+      s.db.prepare('UPDATE vault_secrets SET encrypted_payload = ?, updated_at = ? WHERE id = ?').run(item.payload, now, item.id);
+    }
+
+    s.salt = newSalt;
+    s.key = newKey;
+    // Clear stale passkey wrappers bound to the old key BEFORE exporting DB bytes
+    s.db.prepare('DELETE FROM passkeys').run();
+    logAudit('PASSPHRASE_CHANGED', `Re-encrypted local vault and ${reencrypted.length} bank secret(s) with new passphrase`);
+
+    const bytes = s.db.exportBytes();
+    s.db.markClean();
+    const { ivB64, ciphertextB64 } = await encryptBytes(newKey, bytes);
+    const verifierEnc = await encryptBytes(
+      newKey,
+      new TextEncoder().encode(`liquid-money-ok:${s.username}`)
+    );
+    await idbPutVault({
+      username: s.username,
+      displayName: s.displayName,
+      saltB64: toB64(newSalt),
+      ivB64,
+      ciphertextB64,
+      verifierB64: JSON.stringify(verifierEnc),
+      passkeys: [],
+      createdAt: s.createdAt,
+      updatedAt: now,
+    });
+    if (activeSession === s) {
+      await saveSessionResume(s);
+    }
+  };
+  persistQueue = persistQueue.then(rotate, rotate);
+  return persistQueue;
 }

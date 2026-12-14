@@ -36,6 +36,8 @@ interface RetirementPlan {
   annualEmployee: number;
   annualEmployer: number;
   annualTotal: number;
+  irsCountedAnnual?: number;
+  employerCountsTowardLimit?: boolean;
   irsLimit: number | null;
   irsPct: number | null;
   irsRemaining: number | null;
@@ -94,6 +96,7 @@ interface RetirementPayload {
     hsa: IrsBucket;
   };
   projectionSeries: ProjectionPoint[];
+  realProjectionSeries?: ProjectionPoint[];
 }
 
 const ACCOUNT_TYPE_OPTIONS = [
@@ -127,6 +130,7 @@ export const RetirementView: React.FC<{ onDataChanged?: () => void }> = ({ onDat
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [horizon, setHorizon] = useState<5 | 10 | 20 | 30>(20);
+  const [adjustInflation, setAdjustInflation] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -306,15 +310,41 @@ export const RetirementView: React.FC<{ onDataChanged?: () => void }> = ({ onDat
     }
   };
 
+  const activeSeries = useMemo(() => {
+    if (!data) return [];
+    return adjustInflation && data.realProjectionSeries?.length
+      ? data.realProjectionSeries
+      : data.projectionSeries || [];
+  }, [data, adjustInflation]);
+
   const activePoint = useMemo(() => {
-    if (!data?.projectionSeries?.length) return null;
-    return data.projectionSeries[Math.min(horizon, data.projectionSeries.length - 1)] || null;
-  }, [data, horizon]);
+    if (!activeSeries.length) return null;
+    return activeSeries[Math.min(horizon, activeSeries.length - 1)] || null;
+  }, [activeSeries, horizon]);
 
   const chartPoints = useMemo(() => {
-    if (!data?.projectionSeries?.length) return [];
-    return data.projectionSeries.slice(0, horizon + 1);
-  }, [data, horizon]);
+    if (!activeSeries.length) return [];
+    return activeSeries.slice(0, horizon + 1);
+  }, [activeSeries, horizon]);
+
+  // Live 20-year preview inside Add/Edit modal
+  const liveModalPreview = useMemo(() => {
+    const startBal = Math.max(0, Number(balance) || 0);
+    const empMo = Math.max(0, Number(monthlyContribution) || 0);
+    const sal = Math.max(0, Number(annualSalary) || 0);
+    const mPct = Math.max(0, Number(employerMatchPct) || 0);
+    const matchMo =
+      matchMode === 'monthly'
+        ? Math.max(0, Number(employerMatchMonthly) || 0)
+        : empMo > 0 && sal > 0 && mPct > 0
+        ? Math.min(empMo, (sal * (mPct / 100)) / 12)
+        : 0;
+    const rate = Math.max(0, Math.min(0.25, (Number(expectedReturnPct) || 0) / 100));
+    const moRate = Math.pow(1 + rate, 1 / 12) - 1;
+    let b = startBal;
+    for (let i = 0; i < 240; i++) b = b * (1 + moRate) + empMo + matchMo;
+    return { projected20y: Math.round(b), matchMo: Math.round(matchMo * 100) / 100 };
+  }, [balance, monthlyContribution, matchMode, employerMatchMonthly, employerMatchPct, annualSalary, expectedReturnPct]);
 
   if (loading && !data) {
     return (
@@ -459,7 +489,11 @@ export const RetirementView: React.FC<{ onDataChanged?: () => void }> = ({ onDat
                   { label: 'Starting Balance Today', value: fmtMoney(activePoint.startingPrincipal) },
                   { label: `Your Contributions (${horizon}y)`, value: `+${fmtMoney(activePoint.employeeContributions)}` },
                   { label: `Employer Match (${horizon}y)`, value: `+${fmtMoney(activePoint.employerMatch)}`, tone: 'var(--cyan)' },
-                  { label: 'Compound Market Growth', value: `+${fmtMoney(activePoint.investmentGrowth)}`, tone: 'var(--green)' },
+                  {
+                    label: 'Compound Market Growth',
+                    value: `${activePoint.investmentGrowth >= 0 ? '+' : ''}${fmtMoney(activePoint.investmentGrowth)}`,
+                    tone: activePoint.investmentGrowth >= 0 ? 'var(--green)' : 'var(--red)',
+                  },
                   { label: `Total in ${horizon} Years`, value: fmtMoney(activePoint.totalBalance), tone: 'var(--green)' },
                 ],
                 note: 'Projection compounds monthly using each account’s individual expected annual return rate.',
@@ -485,7 +519,16 @@ export const RetirementView: React.FC<{ onDataChanged?: () => void }> = ({ onDat
                 Starting {fmtMoney(activePoint.startingPrincipal)} + Contributions {fmtMoney(activePoint.employeeContributions + activePoint.employerMatch)} + Growth <strong style={{ color: 'var(--green)' }}>{fmtMoney(activePoint.investmentGrowth)}</strong>
               </p>
             </div>
-            <div style={{ display: 'flex', gap: 6 }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+              <button
+                type="button"
+                className={`btn ${adjustInflation ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ padding: '5px 10px', fontSize: 12 }}
+                onClick={() => setAdjustInflation((v) => !v)}
+                title="Adjust projection for 3% annual inflation to show today's purchasing power"
+              >
+                {adjustInflation ? "Today's Dollars (3% infl.)" : 'Future Dollars'}
+              </button>
               {([5, 10, 20, 30] as const).map((yr) => (
                 <button
                   key={yr}
@@ -501,22 +544,22 @@ export const RetirementView: React.FC<{ onDataChanged?: () => void }> = ({ onDat
           </div>
 
           <div style={{ width: '100%', overflowX: 'auto' }}>
-            <svg viewBox="0 0 640 190" style={{ width: '100%', height: 190, display: 'block' }}>
+            <svg viewBox="0 0 640 200" style={{ width: '100%', height: 'auto', minHeight: 155, display: 'block' }}>
               {[0.25, 0.5, 0.75, 1].map((frac) => (
                 <g key={frac}>
                   <line
-                    x1="56"
+                    x1="60"
                     x2="625"
-                    y1={160 - frac * 135}
-                    y2={160 - frac * 135}
+                    y1={165 - frac * 138}
+                    y2={165 - frac * 138}
                     stroke="rgba(148,163,184,0.14)"
                     strokeDasharray="3 3"
                   />
                   <text
-                    x="50"
-                    y={164 - frac * 135}
+                    x="54"
+                    y={170 - frac * 138}
                     textAnchor="end"
-                    fontSize="12"
+                    fontSize="14"
                     fill="var(--text-muted)"
                   >
                     {maxChartVal * frac >= 1_000_000
@@ -528,31 +571,31 @@ export const RetirementView: React.FC<{ onDataChanged?: () => void }> = ({ onDat
               {/* Total balance area */}
               <path
                 d={
-                  `M 56 160 ` +
+                  `M 60 165 ` +
                   chartPoints
                     .map((p, idx) => {
-                      const x = 56 + (idx / Math.max(1, chartPoints.length - 1)) * 569;
-                      const y = 160 - (p.totalBalance / maxChartVal) * 135;
+                      const x = 60 + (idx / Math.max(1, chartPoints.length - 1)) * 565;
+                      const y = 165 - (p.totalBalance / maxChartVal) * 138;
                       return `L ${x.toFixed(1)} ${y.toFixed(1)}`;
                     })
                     .join(' ') +
-                  ` L 625 160 Z`
+                  ` L 625 165 Z`
                 }
                 fill="rgba(16,185,129,0.18)"
               />
               {/* Contributions + principal baseline area */}
               <path
                 d={
-                  `M 56 160 ` +
+                  `M 60 165 ` +
                   chartPoints
                     .map((p, idx) => {
-                      const x = 56 + (idx / Math.max(1, chartPoints.length - 1)) * 569;
+                      const x = 60 + (idx / Math.max(1, chartPoints.length - 1)) * 565;
                       const contrib = p.startingPrincipal + p.employeeContributions + p.employerMatch;
-                      const y = 160 - (contrib / maxChartVal) * 135;
+                      const y = 165 - (contrib / maxChartVal) * 138;
                       return `L ${x.toFixed(1)} ${y.toFixed(1)}`;
                     })
                     .join(' ') +
-                  ` L 625 160 Z`
+                  ` L 625 165 Z`
                 }
                 fill="rgba(99,102,241,0.22)"
               />
@@ -563,8 +606,8 @@ export const RetirementView: React.FC<{ onDataChanged?: () => void }> = ({ onDat
                 strokeWidth="2.5"
                 points={chartPoints
                   .map((p, idx) => {
-                    const x = 56 + (idx / Math.max(1, chartPoints.length - 1)) * 569;
-                    const y = 160 - (p.totalBalance / maxChartVal) * 135;
+                    const x = 60 + (idx / Math.max(1, chartPoints.length - 1)) * 565;
+                    const y = 165 - (p.totalBalance / maxChartVal) * 138;
                     return `${x.toFixed(1)},${y.toFixed(1)}`;
                   })
                   .join(' ')}
@@ -573,9 +616,9 @@ export const RetirementView: React.FC<{ onDataChanged?: () => void }> = ({ onDat
               {chartPoints
                 .filter((_, idx) => idx === 0 || idx === chartPoints.length - 1 || idx % Math.max(1, Math.floor(horizon / 5)) === 0)
                 .map((p) => {
-                  const x = 56 + (p.year / Math.max(1, horizon)) * 569;
+                  const x = 60 + (p.year / Math.max(1, horizon)) * 565;
                   return (
-                    <text key={p.year} x={x} y="180" textAnchor="middle" fontSize="12" fill="var(--text-muted)">
+                    <text key={p.year} x={x} y="190" textAnchor="middle" fontSize="14" fill="var(--text-muted)">
                       {p.year === 0 ? 'Today' : `+${p.year}y`}
                     </text>
                   );
@@ -728,8 +771,8 @@ export const RetirementView: React.FC<{ onDataChanged?: () => void }> = ({ onDat
                 {p.irsLimit && p.irsPct != null && (
                   <div style={{ marginTop: 10 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 3 }} className="muted">
-                      <span>Annual Limit Pace</span>
-                      <span>{fmtMoney(p.annualEmployee)} / {fmtMoney(p.irsLimit)} ({p.irsPct}%)</span>
+                      <span>{p.employerCountsTowardLimit ? 'Annual Limit (You + Employer)' : 'Annual Limit Pace'}</span>
+                      <span>{fmtMoney(p.irsCountedAnnual ?? p.annualEmployee)} / {fmtMoney(p.irsLimit)} ({p.irsPct}%)</span>
                     </div>
                     <div className="progress-track" style={{ height: 5 }}>
                       <div className="progress-fill" style={{ width: `${Math.min(100, p.irsPct)}%`, background: p.color }} />
@@ -917,6 +960,29 @@ export const RetirementView: React.FC<{ onDataChanged?: () => void }> = ({ onDat
                 />
               </label>
 
+              {(Number(balance) > 0 || Number(monthlyContribution) > 0) && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 10,
+                    background: 'rgba(16,185,129,0.1)',
+                    border: '1px solid rgba(16,185,129,0.35)',
+                    fontSize: 12.5,
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: 6,
+                  }}
+                >
+                  <span>
+                    Live 20-Year Estimate: <strong style={{ color: 'var(--green)' }}>{fmtMoney(liveModalPreview.projected20y)}</strong>
+                  </span>
+                  {liveModalPreview.matchMo > 0 && (
+                    <span style={{ color: 'var(--cyan)' }}>Match: +{fmtMoney(liveModalPreview.matchMo)}/mo</span>
+                  )}
+                </div>
+              )}
+
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setShowForm(false)}>
                   Cancel
@@ -932,14 +998,14 @@ export const RetirementView: React.FC<{ onDataChanged?: () => void }> = ({ onDat
 
       {/* Clickable Detail Popup */}
       {detailPopup && (
-        <div className="modal-backdrop" onClick={() => setDetailPopup(null)}>
+        <div className="modal-backdrop" onClick={() => { setDetailPopup(null); setConfirmDeleteId(null); }}>
           <div className="modal" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 }}>
               <div>
                 <h3 style={{ margin: 0 }}>{detailPopup.title}</h3>
                 {detailPopup.subtitle && <p className="muted" style={{ margin: '3px 0 0', fontSize: 12 }}>{detailPopup.subtitle}</p>}
               </div>
-              <button type="button" className="btn btn-secondary" style={{ padding: 6 }} onClick={() => setDetailPopup(null)}>
+              <button type="button" className="btn btn-secondary" style={{ padding: 6 }} onClick={() => { setDetailPopup(null); setConfirmDeleteId(null); }}>
                 <X size={16} />
               </button>
             </div>

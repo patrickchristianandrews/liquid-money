@@ -37,8 +37,9 @@ const failedByUser = new Map<string, { count: number; lockoutUntil: number }>();
 
 function getAutoLockMinutes(db?: ReturnType<typeof openVaultDb>): number {
   const raw = getMeta('auto_lock_minutes', db);
+  if (raw === '0') return 0;
   const parsed = raw ? Number(raw) : 30;
-  return Number.isFinite(parsed) && parsed >= 5 ? parsed : 30;
+  return Number.isFinite(parsed) && parsed >= 1 ? parsed : 30;
 }
 
 export function getMasterKey(): Buffer {
@@ -354,9 +355,9 @@ export function changePassphrase(
 }
 
 export function setAutoLockMinutes(minutes: number): void {
-  const clamped = Math.max(5, Math.min(240, Math.round(minutes)));
+  const clamped = minutes === 0 ? 0 : Math.max(1, Math.min(240, Math.round(minutes)));
   setMeta('auto_lock_minutes', String(clamped));
-  logAudit('AUTO_LOCK_UPDATED', `Auto-lock set to ${clamped} minutes`);
+  logAudit('AUTO_LOCK_UPDATED', clamped === 0 ? 'Auto-lock disabled (Never)' : `Auto-lock set to ${clamped} minutes`);
 }
 
 export function getSessionFromReq(req: Request): SessionRecord | null {
@@ -365,8 +366,8 @@ export function getSessionFromReq(req: Request): SessionRecord | null {
   const rec = sessions.get(sid);
   if (!rec) return null;
   const db = openVaultDb(rec.dbFile);
-  const timeoutMs = getAutoLockMinutes(db) * 60 * 1000;
-  if (Date.now() - rec.lastActiveAt > timeoutMs) {
+  const lockMinutes = getAutoLockMinutes(db);
+  if (lockMinutes > 0 && Date.now() - rec.lastActiveAt > lockMinutes * 60 * 1000) {
     rec.masterKey.fill(0);
     sessions.delete(sid);
     return null;
