@@ -441,7 +441,7 @@ export interface AuthStatus {
   inviteRequired?: boolean;
   currentUser: { username: string; displayName: string } | null;
   vaultCount: number;
-  vaults: Array<{ username: string; displayName: string; hasPasskey?: boolean }>;
+  vaults: Array<{ username: string; displayName: string; hasPasskey?: boolean; hasPasscode?: boolean; isPasscodeOnly?: boolean }>;
   security: {
     cipher: string;
     kdf: string;

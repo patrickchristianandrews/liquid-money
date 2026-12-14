@@ -32,6 +32,7 @@ interface SecurityPayload {
   autoSnapshotMonthly: boolean;
   lastAutoSync: string | null;
   encryptedSecretsCount: number;
+  hasPasscode?: boolean;
   passkeys: Array<{ id: string; label: string; credential_id: string; created_at: string }>;
   secrets: Array<{ id: string; provider: string; label: string; updated_at: string }>;
   recentAudit: Array<{ id: number; event: string; detail: string | null; created_at: string }>;
@@ -41,6 +42,8 @@ export const SecurityView: React.FC<Props> = ({ username, onLock, onDataChanged 
   const [sec, setSec] = useState<SecurityPayload | null>(null);
   const [currentPass, setCurrentPass] = useState('');
   const [newPass, setNewPass] = useState('');
+  const [pin1, setPin1] = useState('');
+  const [pin2, setPin2] = useState('');
   const [autoLock, setAutoLock] = useState(30);
   const [autoSyncHours, setAutoSyncHours] = useState(24);
   const [autoSnap, setAutoSnap] = useState(true);
@@ -74,6 +77,44 @@ export const SecurityView: React.FC<Props> = ({ username, onLock, onDataChanged 
       setCurrentPass('');
       setNewPass('');
       setNotice('Master passphrase rotated and all vault credentials re-encrypted.');
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const handleSavePasscode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    if (!/^\d{4,6}$/.test(pin1)) {
+      setError('Quick Passcode must be 4 to 6 digits (numbers only).');
+      return;
+    }
+    if (pin1 !== pin2) {
+      setError('Passcodes do not match.');
+      return;
+    }
+    try {
+      await api('/security/passcode', {
+        method: 'POST',
+        body: JSON.stringify({ passcode: pin1 }),
+      });
+      setPin1('');
+      setPin2('');
+      setNotice('Quick Passcode saved! Next time your vault locks, you can unlock with your 4–6 digit PIN.');
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const handleRemovePasscode = async () => {
+    setError(null);
+    setNotice(null);
+    try {
+      await api('/security/passcode', { method: 'DELETE' });
+      setNotice('Quick Passcode removed. Unlock with your Master Passphrase.');
       await load();
     } catch (err) {
       setError((err as Error).message);
@@ -419,6 +460,63 @@ export const SecurityView: React.FC<Props> = ({ username, onLock, onDataChanged 
       </div>
 
       <div className="dashboard-grid">
+        {/* Quick Passcode (4-6 Digit PIN) */}
+        <div className="card">
+          <div className="card-header">
+            <div className="card-title">
+              <Lock size={16} color="#06b6d4" /> Quick Passcode (4–6 Digit PIN)
+            </div>
+            <span className="pill" style={{ background: sec.hasPasscode ? 'rgba(16,185,129,0.16)' : undefined, color: sec.hasPasscode ? '#34d399' : undefined }}>
+              {sec.hasPasscode ? 'Enabled' : 'Not Set'}
+            </span>
+          </div>
+          <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 12, lineHeight: 1.5 }}>
+            Set an optional 4–6 digit numeric passcode to unlock your vault quickly on your phone. Protected by 5-attempt lockout and local AES-256-GCM key wrapping.
+          </p>
+          <form onSubmit={handleSavePasscode} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div className="form-grid">
+              <div className="field">
+                <label>{sec.hasPasscode ? 'New Passcode (4–6 digits)' : 'Passcode (4–6 digits)'}</label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={6}
+                  className="input mono"
+                  placeholder="e.g. 2468"
+                  value={pin1}
+                  onChange={(e) => setPin1(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  required
+                />
+              </div>
+              <div className="field">
+                <label>Confirm Passcode</label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={6}
+                  className="input mono"
+                  placeholder="Repeat digits"
+                  value={pin2}
+                  onChange={(e) => setPin2(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  required
+                />
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="submit" className="btn btn-primary btn-sm">
+                {sec.hasPasscode ? 'Update Passcode' : 'Enable Quick Passcode'}
+              </button>
+              {sec.hasPasscode && (
+                <button type="button" className="btn btn-danger btn-sm" onClick={handleRemovePasscode}>
+                  Remove Passcode
+                </button>
+              )}
+            </div>
+          </form>
+        </div>
+
         {/* Rotate Passphrase */}
         <div className="card">
           <div className="card-header">

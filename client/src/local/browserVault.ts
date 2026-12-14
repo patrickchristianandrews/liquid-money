@@ -24,6 +24,13 @@ export interface StoredBrowserVault {
     deviceTokenHash: string;
     createdAt: string;
   }>;
+  passcode?: {
+    saltB64: string;
+    wrappedKeyIvB64: string;
+    wrappedKeyCtB64: string;
+    isPasscodeOnly?: boolean;
+    createdAt: string;
+  } | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -616,6 +623,7 @@ export async function persistActiveVault(force = false): Promise<void> {
         ciphertextB64,
         verifierB64: JSON.stringify(verifierEnc),
         passkeys: existing?.passkeys || [],
+        passcode: existing?.passcode ?? null,
         createdAt: snapSession.createdAt,
         updatedAt: new Date().toISOString(),
       });
@@ -658,6 +666,8 @@ export async function getBrowserAuthStatus() {
       username: v.username,
       displayName: v.displayName,
       hasPasskey: (v.passkeys?.length || 0) > 0,
+      hasPasscode: Boolean(v.passcode),
+      isPasscodeOnly: Boolean(v.passcode?.isPasscodeOnly),
     })),
     security: {
       cipher: 'AES-256-GCM (WebCrypto On-Device)',
@@ -675,14 +685,26 @@ export async function setupBrowserVault(params: {
   username: string;
   displayName?: string;
   passphrase: string;
+  passcode?: string;
+  usePasscodeOnly?: boolean;
   onAfterInit?: () => void;
 }) {
   const cleanUser = sanitizeUsername(params.username || 'personal');
   if (cleanUser.length < 3 || cleanUser.length > 32) {
     throw new Error('Username must be 3–32 letters, numbers, dashes, or underscores.');
   }
-  if (!params.passphrase || params.passphrase.length < 10) {
-    throw new Error('Passphrase must be at least 10 characters.');
+  const cleanPin = (params.passcode || '').trim();
+  if (params.usePasscodeOnly) {
+    if (!/^\d{4,6}$/.test(params.passphrase || cleanPin)) {
+      throw new Error('Passcode must be 4 to 6 digits.');
+    }
+  } else {
+    if (!params.passphrase || params.passphrase.length < 8) {
+      throw new Error('Passphrase must be at least 8 characters.');
+    }
+    if (cleanPin && !/^\d{4,6}$/.test(cleanPin)) {
+      throw new Error('Quick Passcode must be 4 to 6 digits.');
+    }
   }
   const existing = await idbGetVault(cleanUser);
   if (existing) {
@@ -695,8 +717,9 @@ export async function setupBrowserVault(params: {
   const db = new BrowserDatabaseSync(rawDb);
   initSchema(db);
 
+  const primarySecret = params.usePasscodeOnly ? (params.passphrase || cleanPin).trim() : params.passphrase;
   const salt = crypto.getRandomValues(new Uint8Array(16));
-  const key = await deriveAesKey(params.passphrase, salt);
+  const key = await deriveAesKey(primarySecret, salt);
   const now = new Date().toISOString();
 
   if (activeSession) activeSession.db.close();
@@ -717,6 +740,11 @@ export async function setupBrowserVault(params: {
     params.onAfterInit();
   }
   await persistActiveVault(true);
+
+  const pinToWrap = params.usePasscodeOnly ? primarySecret : cleanPin;
+  if (pinToWrap && /^\d{4,6}$/.test(pinToWrap)) {
+    await setBrowserPasscode(pinToWrap, Boolean(params.usePasscodeOnly));
+  }
   return { username: cleanUser, displayName: activeSession.displayName, csrfToken: 'local-browser-vault' };
 }
 
@@ -898,12 +926,126 @@ export function setBrowserAutoLockMinutes(minutes: number): void {
   setMeta('auto_lock_minutes', String(clamped));
 }
 
+export async function setBrowserPasscode(passcode: string, isPasscodeOnly = false): Promise<void> {
+  const cleanPin = (passcode || '').trim();
+  if (!/^\d{4,6}$/.test(cleanPin)) {
+    throw new Error('Quick Passcode must be 4 to 6 digits (numbers only).');
+  }
+  const run = async () => {
+    const s = getActiveSession();
+    if (!s) throw new Error('Vault is locked.');
+    const rec = await idbGetVault(s.username);
+    if (!rec) throw new Error('Vault record not found.');
+
+    const rawMaster = new Uint8Array(await crypto.subtle.exportKey('raw', s.key));
+    const pinSalt = crypto.getRandomValues(new Uint8Array(16));
+    const wrapKey = await deriveAesKey(cleanPin, pinSalt);
+    const wrapped = await encryptBytes(wrapKey, rawMaster);
+    const now = new Date().toISOString();
+
+    await idbPutVault({
+      ...rec,
+      passcode: {
+        saltB64: toB64(pinSalt),
+        wrappedKeyIvB64: wrapped.ivB64,
+        wrappedKeyCtB64: wrapped.ciphertextB64,
+        isPasscodeOnly: isPasscodeOnly || Boolean(rec.passcode?.isPasscodeOnly),
+        createdAt: now,
+      },
+      updatedAt: now,
+    });
+    logAudit('PASSCODE_SET', 'Enabled 4–6 digit Quick Passcode unlock on this device');
+  };
+  persistQueue = persistQueue.then(run, run);
+  return persistQueue;
+}
+
+export async function removeBrowserPasscode(): Promise<void> {
+  const run = async () => {
+    const s = getActiveSession();
+    if (!s) throw new Error('Vault is locked.');
+    const rec = await idbGetVault(s.username);
+    if (!rec) return;
+    if (rec.passcode?.isPasscodeOnly) {
+      throw new Error('Set an 8+ character Master Passphrase first before removing your only Passcode.');
+    }
+    await idbPutVault({ ...rec, passcode: null, updatedAt: new Date().toISOString() });
+    logAudit('PASSCODE_REMOVED', 'Removed Quick Passcode unlock');
+  };
+  persistQueue = persistQueue.then(run, run);
+  return persistQueue;
+}
+
+export async function hasBrowserPasscode(): Promise<boolean> {
+  const s = getActiveSession();
+  if (!s) return false;
+  const rec = await idbGetVault(s.username);
+  return Boolean(rec?.passcode);
+}
+
+export async function unlockBrowserVaultWithPasscode(username: string, passcode: string) {
+  if (lockoutUntil > Date.now()) {
+    const secs = Math.ceil((lockoutUntil - Date.now()) / 1000);
+    throw new Error(`Too many failed attempts. Try again in ${secs}s.`);
+  }
+  const cleanPin = (passcode || '').trim();
+  if (!/^\d{4,6}$/.test(cleanPin)) {
+    throw new Error('Enter your 4 to 6 digit passcode.');
+  }
+  const vaults = await idbGetAllVaults();
+  const cleanUser = username ? sanitizeUsername(username) : vaults[0]?.username || '';
+  const rec = vaults.find((v) => v.username === cleanUser);
+  if (!rec) throw new Error('Vault not found on this device.');
+  if (!rec.passcode) throw new Error('Quick Passcode is not enabled for this vault. Unlock with your passphrase.');
+
+  await preloadBrowserTaxTables();
+  let key: CryptoKey;
+  let dbBytes: Uint8Array;
+  try {
+    const wrapKey = await deriveAesKey(cleanPin, fromB64(rec.passcode.saltB64));
+    const rawMaster = await decryptBytes(wrapKey, rec.passcode.wrappedKeyIvB64, rec.passcode.wrappedKeyCtB64);
+    key = await importRawAesKey(rawMaster);
+    dbBytes = await decryptBytes(key, rec.ivB64, rec.ciphertextB64);
+  } catch {
+    failedAttempts += 1;
+    if (failedAttempts >= 5) {
+      lockoutUntil = Date.now() + Math.min(300, failedAttempts * 15) * 1000;
+    }
+    throw new Error('Incorrect passcode.');
+  }
+
+  const SQL = await getSqlJs();
+  const rawDb = new SQL.Database(dbBytes);
+  const db = new BrowserDatabaseSync(rawDb);
+  initSchema(db);
+
+  failedAttempts = 0;
+  lockoutUntil = 0;
+  if (activeSession) activeSession.db.close();
+  const autoLockRow = db.prepare("SELECT value FROM vault_meta WHERE key = 'auto_lock_minutes'").get() as
+    | { value: string }
+    | undefined;
+  activeSession = {
+    username: rec.username,
+    displayName: rec.displayName,
+    salt: fromB64(rec.saltB64),
+    key,
+    db,
+    createdAt: rec.createdAt,
+    lastActivity: Date.now(),
+    autoLockMinutes: Number(autoLockRow?.value || 30),
+  };
+  logAudit('VAULT_UNLOCKED_PASSCODE', 'Unlocked on-device vault with Quick Passcode');
+  await persistActiveVault(true);
+  return { username: rec.username, displayName: rec.displayName, csrfToken: 'local-browser-vault' };
+}
+
 export async function changeBrowserPassphrase(currentPassphrase: string, newPassphrase: string): Promise<void> {
   const rotate = async () => {
     const s = getActiveSession();
     if (!s) throw new Error('Vault is locked.');
-    if (!newPassphrase || newPassphrase.length < 10) {
-      throw new Error('New passphrase must be at least 10 characters.');
+    if (!newPassphrase || newPassphrase.length < 8) {
+      throw new Error('New passphrase must be at least 8 characters.');
     }
     const rec = await idbGetVault(s.username);
     if (!rec) throw new Error('Vault record missing.');
@@ -962,6 +1104,7 @@ export async function changeBrowserPassphrase(currentPassphrase: string, newPass
       ciphertextB64,
       verifierB64: JSON.stringify(verifierEnc),
       passkeys: [],
+      passcode: null,
       createdAt: s.createdAt,
       updatedAt: now,
     });

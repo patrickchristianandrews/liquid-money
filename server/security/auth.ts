@@ -83,7 +83,22 @@ export function getGlobalAuthStatus(req: Request) {
     vaults: users.map((u) => {
       const udb = openVaultDb(u.dbFile);
       const pkCount = (udb.prepare('SELECT COUNT(*) as c FROM passkeys WHERE wrapped_key IS NOT NULL').get() as { c: number }).c;
-      return { username: u.username, displayName: u.displayName, hasPasskey: pkCount > 0 };
+      const pinMeta = getMeta('passcode_wrap_json', udb);
+      let isPasscodeOnly = false;
+      if (pinMeta) {
+        try {
+          isPasscodeOnly = Boolean((JSON.parse(pinMeta) as { isPasscodeOnly?: boolean }).isPasscodeOnly);
+        } catch {
+          // ignore
+        }
+      }
+      return {
+        username: u.username,
+        displayName: u.displayName,
+        hasPasskey: pkCount > 0,
+        hasPasscode: Boolean(pinMeta),
+        isPasscodeOnly,
+      };
     }),
     security: {
       cipher: 'AES-256-GCM',
@@ -121,6 +136,7 @@ export function getVaultSecurityInfo() {
     kdf: 'scrypt (N=32768, r=8, p=1)',
     bindHost: process.env.HOST || '127.0.0.1',
     encryptedSecretsCount: secretCount,
+    hasPasscode: Boolean(getMeta('passcode_wrap_json', db)),
     passkeys,
     recentAudit,
   };
@@ -154,7 +170,14 @@ function createSession(
 }
 
 export function setupVault(
-  params: { username: string; displayName?: string; passphrase: string; inviteCode?: string },
+  params: {
+    username: string;
+    displayName?: string;
+    passphrase: string;
+    passcode?: string;
+    usePasscodeOnly?: boolean;
+    inviteCode?: string;
+  },
   res: Response
 ): { csrfToken: string; username: string; dbFile: string; masterKey: Buffer } {
   const requiredInvite = (process.env.INVITE_CODE || '').trim();
@@ -162,14 +185,25 @@ export function setupVault(
     throw new Error('Valid invite code is required to create a new vault on this server.');
   }
   const cleanUser = sanitizeUsername(params.username || 'personal');
-  if (!params.passphrase || params.passphrase.length < 8) {
-    throw new Error('Passphrase must be at least 8 characters');
+  const cleanPin = (params.passcode || '').trim();
+  if (params.usePasscodeOnly) {
+    if (!/^\d{4,6}$/.test(params.passphrase || cleanPin)) {
+      throw new Error('Passcode must be 4 to 6 digits.');
+    }
+  } else {
+    if (!params.passphrase || params.passphrase.length < 8) {
+      throw new Error('Passphrase must be at least 8 characters');
+    }
+    if (cleanPin && !/^\d{4,6}$/.test(cleanPin)) {
+      throw new Error('Quick Passcode must be 4 to 6 digits.');
+    }
   }
   const user = registerVaultUser(cleanUser, params.displayName || cleanUser);
   const db = openVaultDb(user.dbFile);
 
+  const primarySecret = params.usePasscodeOnly ? (params.passphrase || cleanPin).trim() : params.passphrase;
   const salt = randomToken(32);
-  const key = deriveKey(params.passphrase, salt);
+  const key = deriveKey(primarySecret, salt);
   const verifier = computeKeyVerifier(key);
 
   setMeta('kdf_salt', salt, db);
@@ -178,6 +212,19 @@ export function setupVault(
   setMeta('auto_sync_hours', '24', db);
   setMeta('auto_snapshot_monthly', 'true', db);
   setMeta('created_at', new Date().toISOString(), db);
+
+  const pinToWrap = params.usePasscodeOnly ? primarySecret : cleanPin;
+  if (pinToWrap && /^\d{4,6}$/.test(pinToWrap)) {
+    const pinSalt = randomToken(24);
+    const wrapKey = deriveKey(pinToWrap, pinSalt);
+    const wrappedKey = encryptString(key.toString('hex'), wrapKey);
+    wrapKey.fill(0);
+    setMeta(
+      'passcode_wrap_json',
+      JSON.stringify({ salt: pinSalt, wrappedKey, isPasscodeOnly: Boolean(params.usePasscodeOnly), createdAt: new Date().toISOString() }),
+      db
+    );
+  }
 
   logAudit(
     'VAULT_INITIALIZED',
@@ -340,6 +387,7 @@ export function changePassphrase(
     }
     setMeta('kdf_salt', newSalt, db);
     setMeta('key_verifier', newVerifier, db);
+    db.prepare("DELETE FROM vault_meta WHERE key = 'passcode_wrap_json'").run();
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
@@ -352,6 +400,108 @@ export function changePassphrase(
   session.masterKey.fill(0);
   session.masterKey = newKey;
   logAudit('PASSPHRASE_ROTATED', `Re-encrypted ${secrets.length} vault secret(s)`, db);
+}
+
+export function setVaultPasscode(passcode: string): void {
+  const cleanPin = (passcode || '').trim();
+  if (!/^\d{4,6}$/.test(cleanPin)) {
+    throw new Error('Quick Passcode must be 4 to 6 digits.');
+  }
+  const db = getDb();
+  const masterKey = getMasterKey();
+  const existingRaw = getMeta('passcode_wrap_json', db);
+  let wasPinOnly = false;
+  if (existingRaw) {
+    try {
+      wasPinOnly = Boolean((JSON.parse(existingRaw) as { isPasscodeOnly?: boolean }).isPasscodeOnly);
+    } catch {
+      // ignore
+    }
+  }
+  const pinSalt = randomToken(24);
+  const wrapKey = deriveKey(cleanPin, pinSalt);
+  const wrappedKey = encryptString(masterKey.toString('hex'), wrapKey);
+  wrapKey.fill(0);
+  setMeta(
+    'passcode_wrap_json',
+    JSON.stringify({ salt: pinSalt, wrappedKey, isPasscodeOnly: wasPinOnly, createdAt: new Date().toISOString() }),
+    db
+  );
+  logAudit('PASSCODE_SET', 'Enabled 4–6 digit Quick Passcode unlock', db);
+}
+
+export function removeVaultPasscode(): void {
+  const db = getDb();
+  const existingRaw = getMeta('passcode_wrap_json', db);
+  if (existingRaw) {
+    try {
+      if ((JSON.parse(existingRaw) as { isPasscodeOnly?: boolean }).isPasscodeOnly) {
+        throw new Error('Set an 8+ character Master Passphrase first before removing your only Passcode.');
+      }
+    } catch (err) {
+      if ((err as Error).message.includes('Master Passphrase')) throw err;
+    }
+  }
+  db.prepare("DELETE FROM vault_meta WHERE key = 'passcode_wrap_json'").run();
+  logAudit('PASSCODE_REMOVED', 'Removed Quick Passcode unlock', db);
+}
+
+export function unlockVaultWithPasscode(
+  params: { username: string; passcode: string },
+  res: Response
+): { csrfToken: string; username: string } {
+  const clean = sanitizeUsername(params.username || '');
+  const user = findVaultUser(clean) || (listVaultUsers().length === 1 ? listVaultUsers()[0] : undefined);
+  if (!user) throw new Error('Vault username not found.');
+
+  const fail = failedByUser.get(user.username) || { count: 0, lockoutUntil: 0 };
+  if (Date.now() < fail.lockoutUntil) {
+    const secs = Math.ceil((fail.lockoutUntil - Date.now()) / 1000);
+    throw new Error(`Too many failed attempts for "${user.username}". Try again in ${secs}s.`);
+  }
+
+  const cleanPin = (params.passcode || '').trim();
+  if (!/^\d{4,6}$/.test(cleanPin)) throw new Error('Enter your 4 to 6 digit passcode.');
+
+  const db = openVaultDb(user.dbFile);
+  const rawWrap = getMeta('passcode_wrap_json', db);
+  const expectedVerifier = getMeta('key_verifier', db);
+  if (!rawWrap || !expectedVerifier) {
+    throw new Error('Quick Passcode is not enabled for this vault. Unlock with your passphrase.');
+  }
+
+  let parsed: { salt: string; wrappedKey: string };
+  try {
+    parsed = JSON.parse(rawWrap) as { salt: string; wrappedKey: string };
+  } catch {
+    throw new Error('Passcode metadata invalid.');
+  }
+
+  const wrapKey = deriveKey(cleanPin, parsed.salt);
+  try {
+    const hexMaster = decryptString(parsed.wrappedKey, wrapKey);
+    const candidateKey = Buffer.from(hexMaster, 'hex');
+    const candidateVerifier = computeKeyVerifier(candidateKey);
+    if (!safeEqualHex(candidateVerifier, expectedVerifier)) {
+      candidateKey.fill(0);
+      throw new Error('Incorrect passcode');
+    }
+    failedByUser.delete(user.username);
+    logAudit('VAULT_UNLOCKED_PASSCODE', `Session opened with Quick Passcode for "${user.username}"`, db);
+    const csrfToken = createSession(user, candidateKey, res);
+    return { csrfToken, username: user.username };
+  } catch {
+    fail.count += 1;
+    if (fail.count >= 5) {
+      const penaltySec = Math.min(300, 15 * Math.pow(2, fail.count - 5));
+      fail.lockoutUntil = Date.now() + penaltySec * 1000;
+    }
+    failedByUser.set(user.username, fail);
+    logAudit('UNLOCK_FAILED', `Failed passcode attempt #${fail.count}`, db);
+    throw new Error('Incorrect passcode');
+  } finally {
+    wrapKey.fill(0);
+  }
 }
 
 export function setAutoLockMinutes(minutes: number): void {

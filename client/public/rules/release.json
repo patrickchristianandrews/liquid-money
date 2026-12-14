@@ -1,12 +1,10 @@
 {
-  "appVersion": "2.1.0",
+  "appVersion": "2.1.1",
   "rulesVersion": "2026.2",
-  "releasedAt": "2026-12-13",
+  "releasedAt": "2026-12-14",
   "highlights": [
-    "Council Round 2 & 3 Hardening: 9+/10 across Consumer UX, Finance Math, and Static-PWA Reliability",
-    "Separate Mortgage PMI modeling with statutory 80%/78% LTV drop-off tracker + PMI savings in Extra Principal Calculator + unified cash waterfall",
-    "401(k) & Retirement Hub now supports 1-tap Today's Dollars (3% inflation Fisher real-rate) toggle, live 20-year modal preview, and exact HSA employer+employee IRS limit tracking",
-    "Cashflow Hub adds 1-tap Monthly Bill Paid checkoffs, live monthly equivalent previews, accurate pre-tax vs. post-tax savings rate, and reconciled Refunds & Credits",
-    "Full 16-table .vlvault backup/restore parity on both Server & Static PWA, serialized passphrase rotation re-encrypting bank secrets, and mobile sub-tab auto-scroll + drawer backdrop"
+    "Unified minimum Master Passphrase length to 8 characters everywhere across Android APK, iPhone PWA, and local desktop",
+    "Added optional 4–6 digit Quick Passcode (PIN) — choose Passphrase (8+ chars) or Passcode (4–6 digits) at setup, or enable/change/remove a Quick Passcode anytime in Vault & Share → Security & Backups",
+    "Council Round 3 verified (9.5/10 avg): Mortgage PMI 80%/78% drop-off, Today's Dollars 401(k) toggle, 1-tap monthly bill paid checkoffs, and full 16-table encrypted backup parity"
   ]
 }

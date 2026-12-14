@@ -7,15 +7,19 @@ import {
   getBrowserAuthStatus,
   getDb,
   getMeta,
+  hasBrowserPasscode,
   lockBrowserVault,
   logAudit,
   persistActiveVault,
   registerBrowserPasskey,
+  removeBrowserPasscode,
   setBrowserAutoLockMinutes,
+  setBrowserPasscode,
   setMeta,
   setupBrowserVault,
   tryResumeBrowserSession,
   unlockBrowserVault,
+  unlockBrowserVaultWithPasscode,
   unlockBrowserVaultWithPasskey,
 } from './browserVault';
 import { preloadBrowserTaxTables } from './browserTaxLoader';
@@ -278,6 +282,8 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
       username: String(body.username || 'personal'),
       displayName: body.displayName ? String(body.displayName) : undefined,
       passphrase: String(body.passphrase || ''),
+      passcode: body.passcode ? String(body.passcode) : undefined,
+      usePasscodeOnly: Boolean(body.usePasscodeOnly),
       onAfterInit: () => {
         if (body.loadDemo !== false) {
           seedDemoData(false);
@@ -289,6 +295,11 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
 
   if (method === 'POST' && pathname === '/auth/unlock') {
     const res = await unlockBrowserVault(String(body.username || ''), String(body.passphrase || ''));
+    return { ok: true, ...res } as T;
+  }
+
+  if (method === 'POST' && pathname === '/auth/passcode-unlock') {
+    const res = await unlockBrowserVaultWithPasscode(String(body.username || ''), String(body.passcode || ''));
     return { ok: true, ...res } as T;
   }
 
@@ -328,6 +339,7 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
     const recentAudit = db.prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT 40').all();
     const secrets = db.prepare('SELECT id, provider, label, created_at, updated_at FROM vault_secrets').all();
     const passkeys = db.prepare('SELECT id, label, credential_id, created_at FROM passkeys').all();
+    const hasPasscode = await hasBrowserPasscode();
     return {
       ...st.security,
       currentUser: st.currentUser,
@@ -335,10 +347,21 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
       autoSyncHours: Number(getMeta('auto_sync_hours') || 24),
       autoSnapshotMonthly: getMeta('auto_snapshot_monthly') !== 'false',
       lastAutoSync: getMeta('last_auto_sync') || null,
+      hasPasscode,
       secrets,
       passkeys,
       recentAudit,
     } as T;
+  }
+
+  if (method === 'POST' && pathname === '/security/passcode') {
+    await setBrowserPasscode(String(body.passcode || ''));
+    return { ok: true } as T;
+  }
+
+  if (method === 'DELETE' && pathname === '/security/passcode') {
+    await removeBrowserPasscode();
+    return { ok: true } as T;
   }
 
   if (method === 'POST' && pathname === '/security/passkeys') {

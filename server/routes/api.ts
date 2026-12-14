@@ -8,10 +8,13 @@ import {
   getVaultSecurityInfo,
   lockVault,
   registerBiometricPasskey,
+  removeVaultPasscode,
   requireAuth,
   setAutoLockMinutes,
+  setVaultPasscode,
   setupVault,
   unlockVault,
+  unlockVaultWithPasscode,
   unlockVaultWithPasskey,
 } from '../security/auth.js';
 import { decryptJson, encryptJson } from '../security/crypto.js';
@@ -186,16 +189,20 @@ apiRouter.post('/auth/setup', (req, res) => {
       username = 'personal',
       displayName,
       passphrase = '',
+      passcode,
+      usePasscodeOnly = false,
       inviteCode,
       loadDemo = true,
     } = req.body as {
       username?: string;
       displayName?: string;
       passphrase?: string;
+      passcode?: string;
+      usePasscodeOnly?: boolean;
       inviteCode?: string;
       loadDemo?: boolean;
     };
-    const created = setupVault({ username, displayName, passphrase, inviteCode }, res);
+    const created = setupVault({ username, displayName, passphrase, passcode, usePasscodeOnly, inviteCode }, res);
     let demoStats = null;
     if (loadDemo) {
       const db = openVaultDb(created.dbFile);
@@ -217,6 +224,19 @@ apiRouter.post('/auth/unlock', (req, res) => {
       passphrase?: string;
     };
     const result = unlockVault({ username, passphrase }, res);
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(401).json({ error: (err as Error).message });
+  }
+});
+
+apiRouter.post('/auth/passcode-unlock', (req, res) => {
+  try {
+    const { username = '', passcode = '' } = req.body as {
+      username?: string;
+      passcode?: string;
+    };
+    const result = unlockVaultWithPasscode({ username, passcode }, res);
     res.json({ ok: true, ...result });
   } catch (err) {
     res.status(401).json({ error: (err as Error).message });
@@ -297,6 +317,25 @@ apiRouter.post('/security/run-scheduled', async (_req, res) => {
     res.json({ ok: true, ...result });
   } catch (err) {
     res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+apiRouter.post('/security/passcode', (req, res) => {
+  try {
+    const { passcode = '' } = req.body as { passcode?: string };
+    setVaultPasscode(passcode);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+apiRouter.delete('/security/passcode', (_req, res) => {
+  try {
+    removeVaultPasscode();
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
   }
 });
 

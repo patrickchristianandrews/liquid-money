@@ -42,8 +42,14 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
   );
   const [username, setUsername] = useState(status.vaults?.[0]?.username || '');
   const [displayName, setDisplayName] = useState('');
+  const [createKeyType, setCreateKeyType] = useState<'passphrase' | 'passcode'>('passphrase');
   const [passphrase, setPassphrase] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [optionalPin, setOptionalPin] = useState('');
+  const [unlockMethod, setUnlockMethod] = useState<'passphrase' | 'passcode'>(
+    status.vaults?.[0]?.hasPasscode ? 'passcode' : 'passphrase'
+  );
+  const [unlockPin, setUnlockPin] = useState('');
   const [inviteCode, setInviteCode] = useState('');
   const [loadDemo, setLoadDemo] = useState(false);
   const [showHowItWorks, setShowHowItWorks] = useState(false);
@@ -51,6 +57,10 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
   const [error, setError] = useState<string | null>(null);
 
   const isCreate = mode === 'create';
+  const selectedVault = status.vaults?.find((v) => v.username === username) || null;
+  const canUsePasscode = Boolean(!isCreate && selectedVault?.hasPasscode);
+  const effectiveUnlockMethod: 'passphrase' | 'passcode' =
+    selectedVault?.isPasscodeOnly ? 'passcode' : canUsePasscode ? unlockMethod : 'passphrase';
   const savedPasskey = !isCreate && username ? getLocalPasskey(username) : null;
 
   const strength = (() => {
@@ -102,13 +112,28 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
         setError('Username must be at least 3 characters (letters, numbers, _ or -).');
         return;
       }
-      if (passphrase.length < 8) {
-        setError('Passphrase must be at least 8 characters.');
-        return;
-      }
-      if (passphrase !== confirm) {
-        setError('Passphrases do not match.');
-        return;
+      if (createKeyType === 'passcode') {
+        if (!/^\d{4,6}$/.test(passphrase.trim())) {
+          setError('Passcode must be 4 to 6 digits (numbers only).');
+          return;
+        }
+        if (passphrase.trim() !== confirm.trim()) {
+          setError('Passcodes do not match.');
+          return;
+        }
+      } else {
+        if (passphrase.length < 8) {
+          setError('Passphrase must be at least 8 characters.');
+          return;
+        }
+        if (passphrase !== confirm) {
+          setError('Passphrases do not match.');
+          return;
+        }
+        if (optionalPin.trim() && !/^\d{4,6}$/.test(optionalPin.trim())) {
+          setError('Optional Quick Passcode must be 4 to 6 digits.');
+          return;
+        }
       }
     }
     setLoading(true);
@@ -119,10 +144,18 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
           body: JSON.stringify({
             username: username.trim(),
             displayName: displayName.trim() || username.trim(),
-            passphrase,
+            passphrase: createKeyType === 'passcode' ? passphrase.trim() : passphrase,
+            passcode: createKeyType === 'passcode' ? passphrase.trim() : optionalPin.trim() || undefined,
+            usePasscodeOnly: createKeyType === 'passcode',
             inviteCode: inviteCode.trim() || undefined,
             loadDemo,
           }),
+        });
+        setCsrfToken(res.csrfToken);
+      } else if (effectiveUnlockMethod === 'passcode') {
+        const res = await api<{ csrfToken: string }>('/auth/passcode-unlock', {
+          method: 'POST',
+          body: JSON.stringify({ username: username.trim(), passcode: unlockPin.trim() }),
         });
         setCsrfToken(res.csrfToken);
       } else {
@@ -204,7 +237,13 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
                 id="vault-user"
                 className="select"
                 value={username}
-                onChange={(e) => setUsername(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setUsername(next);
+                  const found = status.vaults.find((v) => v.username === next);
+                  setUnlockMethod(found?.hasPasscode ? 'passcode' : 'passphrase');
+                  setError(null);
+                }}
               >
                 {status.vaults.map((v) => (
                   <option key={v.username} value={v.username}>
@@ -266,51 +305,188 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
             </button>
           )}
 
-          <div className="field">
-            <label htmlFor="vault-pass">Master Passphrase</label>
-            <input
-              id="vault-pass"
-              type="password"
-              className="input"
-              placeholder={isCreate ? 'At least 8 characters' : 'Enter master passphrase'}
-              value={passphrase}
-              onChange={(e) => setPassphrase(e.target.value)}
-              autoFocus={!isCreate && !savedPasskey}
-              required
-            />
-            {isCreate && passphrase.length > 0 && (
-              <div style={{ marginTop: 6 }}>
-                <div className="bar-track" style={{ height: 5 }}>
-                  <div
-                    className="bar-fill"
-                    style={{
-                      width: `${(strength / 4) * 100}%`,
-                      background:
-                        strength <= 1 ? '#f43f5e' : strength === 2 ? '#f59e0b' : '#10b981',
-                    }}
-                  />
-                </div>
-                <div style={{ fontSize: 11.5, color: 'var(--text-dim)', marginTop: 3 }}>
-                  Strength: {['Weak', 'Fair', 'Good', 'Strong', 'Very Strong'][strength]}
-                </div>
+          {isCreate && (
+            <div className="field">
+              <label>Lock Method</label>
+              <div className="segmented" style={{ width: '100%' }}>
+                <button
+                  type="button"
+                  style={{ flex: 1 }}
+                  className={createKeyType === 'passphrase' ? 'active' : ''}
+                  onClick={() => {
+                    setCreateKeyType('passphrase');
+                    setPassphrase('');
+                    setConfirm('');
+                    setError(null);
+                  }}
+                >
+                  Passphrase (8+ chars)
+                </button>
+                <button
+                  type="button"
+                  style={{ flex: 1 }}
+                  className={createKeyType === 'passcode' ? 'active' : ''}
+                  onClick={() => {
+                    setCreateKeyType('passcode');
+                    setPassphrase('');
+                    setConfirm('');
+                    setOptionalPin('');
+                    setError(null);
+                  }}
+                >
+                  Passcode (4–6 digits)
+                </button>
               </div>
-            )}
-          </div>
+            </div>
+          )}
+
+          {!isCreate && canUsePasscode && !selectedVault?.isPasscodeOnly && (
+            <div className="segmented" style={{ width: '100%' }}>
+              <button
+                type="button"
+                style={{ flex: 1 }}
+                className={effectiveUnlockMethod === 'passcode' ? 'active' : ''}
+                onClick={() => {
+                  setUnlockMethod('passcode');
+                  setError(null);
+                }}
+              >
+                Quick Passcode
+              </button>
+              <button
+                type="button"
+                style={{ flex: 1 }}
+                className={effectiveUnlockMethod === 'passphrase' ? 'active' : ''}
+                onClick={() => {
+                  setUnlockMethod('passphrase');
+                  setError(null);
+                }}
+              >
+                Master Passphrase
+              </button>
+            </div>
+          )}
+
+          {!isCreate && effectiveUnlockMethod === 'passcode' ? (
+            <div className="field">
+              <label htmlFor="vault-pin">Quick Passcode (4–6 digits)</label>
+              <input
+                id="vault-pin"
+                type="password"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                maxLength={6}
+                className="input mono"
+                style={{ letterSpacing: '0.35em', fontSize: 18, textAlign: 'center' }}
+                placeholder="••••"
+                value={unlockPin}
+                onChange={(e) => setUnlockPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                autoFocus={!savedPasskey}
+                required
+              />
+            </div>
+          ) : (
+            <div className="field">
+              <label htmlFor="vault-pass">
+                {isCreate && createKeyType === 'passcode' ? 'Passcode (4–6 digits)' : 'Master Passphrase'}
+              </label>
+              <input
+                id="vault-pass"
+                type="password"
+                inputMode={isCreate && createKeyType === 'passcode' ? 'numeric' : undefined}
+                pattern={isCreate && createKeyType === 'passcode' ? '[0-9]*' : undefined}
+                maxLength={isCreate && createKeyType === 'passcode' ? 6 : undefined}
+                className={`input ${isCreate && createKeyType === 'passcode' ? 'mono' : ''}`}
+                style={
+                  isCreate && createKeyType === 'passcode'
+                    ? { letterSpacing: '0.35em', fontSize: 18, textAlign: 'center' }
+                    : undefined
+                }
+                placeholder={
+                  isCreate
+                    ? createKeyType === 'passcode'
+                      ? '4 to 6 digits (e.g. 2468)'
+                      : 'At least 8 characters'
+                    : 'Enter master passphrase'
+                }
+                value={passphrase}
+                onChange={(e) =>
+                  setPassphrase(
+                    isCreate && createKeyType === 'passcode'
+                      ? e.target.value.replace(/\D/g, '').slice(0, 6)
+                      : e.target.value
+                  )
+                }
+                autoFocus={!isCreate && !savedPasskey}
+                required
+              />
+              {isCreate && createKeyType === 'passphrase' && passphrase.length > 0 && (
+                <div style={{ marginTop: 6 }}>
+                  <div className="bar-track" style={{ height: 5 }}>
+                    <div
+                      className="bar-fill"
+                      style={{
+                        width: `${(strength / 4) * 100}%`,
+                        background:
+                          strength <= 1 ? '#f43f5e' : strength === 2 ? '#f59e0b' : '#10b981',
+                      }}
+                    />
+                  </div>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-dim)', marginTop: 3 }}>
+                    Strength: {['Weak', 'Fair', 'Good', 'Strong', 'Very Strong'][strength]} (min 8 chars)
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {isCreate && (
             <>
               <div className="field">
-                <label htmlFor="vault-confirm">Confirm Passphrase</label>
+                <label htmlFor="vault-confirm">
+                  {createKeyType === 'passcode' ? 'Confirm Passcode' : 'Confirm Passphrase'}
+                </label>
                 <input
                   id="vault-confirm"
                   type="password"
-                  className="input"
-                  placeholder="Repeat passphrase"
+                  inputMode={createKeyType === 'passcode' ? 'numeric' : undefined}
+                  pattern={createKeyType === 'passcode' ? '[0-9]*' : undefined}
+                  maxLength={createKeyType === 'passcode' ? 6 : undefined}
+                  className={`input ${createKeyType === 'passcode' ? 'mono' : ''}`}
+                  style={
+                    createKeyType === 'passcode'
+                      ? { letterSpacing: '0.35em', fontSize: 18, textAlign: 'center' }
+                      : undefined
+                  }
+                  placeholder={createKeyType === 'passcode' ? 'Repeat 4–6 digit passcode' : 'Repeat passphrase'}
                   value={confirm}
-                  onChange={(e) => setConfirm(e.target.value)}
+                  onChange={(e) =>
+                    setConfirm(
+                      createKeyType === 'passcode'
+                        ? e.target.value.replace(/\D/g, '').slice(0, 6)
+                        : e.target.value
+                    )
+                  }
                   required
                 />
               </div>
+
+              {createKeyType === 'passphrase' && (
+                <div className="field">
+                  <label htmlFor="vault-opt-pin">Optional Quick Passcode (4–6 digits for fast phone unlock)</label>
+                  <input
+                    id="vault-opt-pin"
+                    type="password"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    maxLength={6}
+                    className="input mono"
+                    placeholder="Optional — leave blank or enter 4–6 digits"
+                    value={optionalPin}
+                    onChange={(e) => setOptionalPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  />
+                </div>
+              )}
 
               <div className="field">
                 <label>How Would You Like to Start?</label>
