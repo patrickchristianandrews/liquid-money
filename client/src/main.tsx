@@ -3,7 +3,11 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import './index.css';
 
-if ('serviceWorker' in navigator) {
+const isNativeCapacitor = Boolean(
+  (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()
+);
+
+if ('serviceWorker' in navigator && !isNativeCapacitor) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch(() => {
       // Service worker registration is optional on non-HTTPS origins

@@ -50,7 +50,8 @@ export const ShareInstallView: React.FC = () => {
     setChecking(true);
     setUpdateMsg(null);
     try {
-      // 1. Trigger Service Worker update check if available
+      const prevVersion = release?.appVersion || null;
+      // 1. Trigger Service Worker update check & clear stale shell caches (never touches encrypted IndexedDB vaults!)
       if ('serviceWorker' in navigator) {
         const reg = await navigator.serviceWorker.getRegistration();
         if (reg) await reg.update();
@@ -61,17 +62,46 @@ export const ShareInstallView: React.FC = () => {
         body: JSON.stringify({}),
       });
       // 3. Reload release manifest
-      const relResp = await fetch('./rules/release.json', { cache: 'no-store' });
+      let latestVersion = prevVersion || '2.1.0';
+      const relResp = await fetch(`./rules/release.json?t=${Date.now()}`, { cache: 'no-store' });
       if (relResp.ok) {
-        setRelease((await relResp.json()) as ReleaseInfo);
+        const relJson = (await relResp.json()) as ReleaseInfo;
+        setRelease(relJson);
+        latestVersion = relJson.appVersion || latestVersion;
+      }
+      if (prevVersion && latestVersion !== prevVersion) {
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map((k) => caches.delete(k)));
+        }
+        setUpdateMsg(`Updating to v${latestVersion}… reloading app now!`);
+        setTimeout(() => window.location.reload(), 700);
+        return;
       }
       setUpdateMsg(
-        `You are on the latest version — App v${release?.appVersion || '1.2.0'} · Tax Rules v${taxRes.rulesVersion} (Tax Year ${taxRes.taxYear}).`
+        `You are on the latest version — App v${latestVersion} · Tax Rules v${taxRes.rulesVersion} (Tax Year ${taxRes.taxYear}).`
       );
     } catch {
       setUpdateMsg('Could not check for updates while offline — your built-in app and tax tables continue working normally.');
     } finally {
       setChecking(false);
+    }
+  };
+
+  const handleForceRefreshApp = async () => {
+    setChecking(true);
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.update()));
+      }
+      window.location.reload();
+    } catch {
+      window.location.reload();
     }
   };
 
@@ -114,24 +144,48 @@ export const ShareInstallView: React.FC = () => {
             <li>Scroll down and tap <strong>Add to Home Screen</strong>, then tap <strong>Add</strong>.</li>
           </ol>
           <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 10 }}>
-            That&apos;s it! Open Liquid Money right from your Home Screen like any regular app — even with Face ID unlock.
+            That&apos;s it! Open Liquid Money right from your Home Screen like any regular app — even with Face ID unlock. Your iPhone app updates automatically whenever you reopen it.
           </p>
+          <div style={{ marginTop: 10 }}>
+            <button type="button" className="btn btn-sm" disabled={checking} onClick={handleForceRefreshApp}>
+              <RefreshCw size={13} /> Refresh iPhone App to Latest Version
+            </button>
+          </div>
         </div>
 
         <div className="card">
           <div className="card-header">
             <div className="card-title">
-              <Smartphone size={16} color="#10b981" /> Android Phone &amp; Computers
+              <Smartphone size={16} color="#10b981" /> Android Phone (APK or 1-Tap Chrome)
             </div>
-            <span className="pill pill-fuzzy">1-Tap Install</span>
+            <span className="pill pill-fuzzy">APK + PWA</span>
           </div>
-          <ol style={{ paddingLeft: 18, fontSize: 13.5, color: 'var(--text)', display: 'flex', flexDirection: 'column', gap: 9, lineHeight: 1.5 }}>
-            <li>Open the Liquid Money link in <strong>Chrome</strong> or <strong>Edge</strong>.</li>
-            <li>Tap the <strong>Install Liquid Money</strong> button (or open the ⋮ menu and tap <strong>Install App</strong>).</li>
-            <li>Tap <strong>Install</strong> — it appears on your home screen or desktop immediately.</li>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+            <a
+              href="https://github.com/patrickchristianandrews/liquid-money/releases/latest/download/liquid-money-latest.apk"
+              target="_blank"
+              rel="noreferrer"
+              className="btn btn-emerald btn-sm"
+              style={{ textDecoration: 'none' }}
+            >
+              <Download size={14} /> Download Android APK {release ? `(v${release.appVersion})` : ''}
+            </a>
+            <a
+              href="https://github.com/patrickchristianandrews/liquid-money/releases/latest"
+              target="_blank"
+              rel="noreferrer"
+              className="btn btn-sm"
+              style={{ textDecoration: 'none' }}
+            >
+              Release Notes
+            </a>
+          </div>
+          <ol style={{ paddingLeft: 18, fontSize: 13, color: 'var(--text)', display: 'flex', flexDirection: 'column', gap: 7, lineHeight: 1.5 }}>
+            <li><strong>Option A (APK):</strong> Tap <strong>Download Android APK</strong> above, open the downloaded file, and tap <strong>Install</strong> (future APKs upgrade in-place without losing your vault).</li>
+            <li><strong>Option B (No Download):</strong> Open in <strong>Chrome</strong> → tap <strong>⋮ → Install App</strong> for instant automatic updates.</li>
           </ol>
           <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 10 }}>
-            Works offline and keeps your personal financial vault locked safely on your device.
+            Works 100% offline and keeps your encrypted financial vault locked safely on your phone.
           </p>
         </div>
       </div>

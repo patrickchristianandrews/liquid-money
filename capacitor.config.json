@@ -1,0 +1,13 @@
+{
+  "appId": "com.liquidmoney.vault",
+  "appName": "Liquid Money",
+  "webDir": "dist-static",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#0b0f17",
+    "allowMixedContent": false,
+    "captureInput": true
+  }
+}

@@ -14,16 +14,19 @@ Liquid Money installs directly from your web browser as a full-screen app (**Pro
 > ### 👉 **Open & Install Liquid Money Free:** [https://patrickchristianandrews.github.io/liquid-money/](https://patrickchristianandrews.github.io/liquid-money/)
 > *(Zero server · Zero App Store fees · Works offline forever on your phone or computer)*
 
-### 🍎 iPhone & iPad (3 Easy Taps)
+### 🍎 iPhone & iPad (3 Easy Taps — Auto-Updates)
 1. Open the Liquid Money link in **Safari** *(must be Safari on iPhone/iPad)*.
 2. Tap the **Share** button (the square with an arrow pointing up at the bottom of your screen).
 3. Scroll down, tap **Add to Home Screen**, then tap **Add**.
-4. Open **Liquid Money** right from your Home Screen — it runs full-screen like any native app!
+4. Open **Liquid Money** right from your Home Screen — it runs full-screen like any native app and updates automatically whenever you reopen it (or tap **Vault & Share → Phone App & Share → Refresh iPhone App**).
 
-### 🤖 Android Phones & Tablets
-1. Open the Liquid Money link in **Chrome**.
-2. Tap the **Install Liquid Money** banner at the bottom (or tap the **⋮** menu in the top-right corner → **Install app**).
-3. Tap **Install** — the Liquid Money icon appears right on your home screen.
+### 🤖 Android Phones & Tablets (Downloadable Signed `.apk` OR 1-Tap Chrome)
+- **Option A — Direct Signed Android APK (Recommended for offline install):**
+  1. Download the latest signed APK: **[Download `liquid-money-latest.apk`](https://github.com/patrickchristianandrews/liquid-money/releases/latest/download/liquid-money-latest.apk)** *(or browse all versions on [GitHub Releases](https://github.com/patrickchristianandrews/liquid-money/releases/latest))*.
+  2. Open the downloaded `.apk` file and tap **Install** *(future releases are signed with the same key so updates install right over your app without losing your encrypted vault)*.
+- **Option B — 1-Tap Chrome Install (Auto-Updates, No Download):**
+  1. Open the Liquid Money link in **Chrome**.
+  2. Tap the **Install Liquid Money** banner at the bottom (or tap the **⋮** menu → **Install app**).
 
 ### 💻 Windows & macOS (Desktop App)
 1. Open the Liquid Money link in **Google Chrome** or **Microsoft Edge**.
