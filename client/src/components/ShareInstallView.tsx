@@ -14,8 +14,11 @@ interface ReleaseInfo {
   highlights: string[];
 }
 
-export const ShareInstallView: React.FC = () => {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+export const ShareInstallView: React.FC<{
+  externalPrompt?: BeforeInstallPromptEvent | null;
+  onExternalInstall?: () => Promise<void>;
+}> = ({ externalPrompt = null, onExternalInstall }) => {
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(externalPrompt);
   const [installed, setInstalled] = useState(false);
   const [release, setRelease] = useState<ReleaseInfo | null>(null);
   const [updateMsg, setUpdateMsg] = useState<string | null>(null);
@@ -23,12 +26,20 @@ export const ShareInstallView: React.FC = () => {
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   useEffect(() => {
+    if (externalPrompt) setDeferredPrompt(externalPrompt);
+  }, [externalPrompt]);
+
+  useEffect(() => {
     const onPrompt = (e: Event) => {
       e.preventDefault();
       setDeferredPrompt(e as BeforeInstallPromptEvent);
     };
     window.addEventListener('beforeinstallprompt', onPrompt);
-    if (window.matchMedia('(display-mode: standalone)').matches) {
+    const isIosStandalone = Boolean((navigator as unknown as { standalone?: boolean }).standalone);
+    const isCapNative = Boolean(
+      (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()
+    );
+    if (window.matchMedia('(display-mode: standalone)').matches || isIosStandalone || isCapNative) {
       setInstalled(true);
     }
     fetch('./rules/release.json', { cache: 'no-store' })
@@ -39,6 +50,12 @@ export const ShareInstallView: React.FC = () => {
   }, []);
 
   const triggerInstall = async () => {
+    if (onExternalInstall && externalPrompt) {
+      await onExternalInstall();
+      setDeferredPrompt(null);
+      if (window.matchMedia('(display-mode: standalone)').matches) setInstalled(true);
+      return;
+    }
     if (!deferredPrompt) return;
     await deferredPrompt.prompt();
     const res = await deferredPrompt.userChoice;

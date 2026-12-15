@@ -430,8 +430,8 @@ export const RetirementView: React.FC<{ onDataChanged?: () => void }> = ({ onDat
             }
           >
             <div className="kpi-label">Total Retirement Balance</div>
-            <div className="kpi-value" style={{ color: 'var(--green)' }}>{fmtMoney(s.totalBalance)}</div>
-            <div className="kpi-sub">{data?.plans.length || 0} account{data?.plans.length === 1 ? '' : 's'} · tap for details</div>
+            <div className="kpi-value mono" style={{ color: 'var(--green)' }}>{fmtMoney(s.totalBalance)}</div>
+            <div className="kpi-sub">{data?.plans.length || 0} account{data?.plans.length === 1 ? '' : 's'}</div>
           </div>
 
           <div
@@ -450,8 +450,8 @@ export const RetirementView: React.FC<{ onDataChanged?: () => void }> = ({ onDat
             }
           >
             <div className="kpi-label">Your Monthly Savings</div>
-            <div className="kpi-value">{fmtMoney(s.totalMonthlyEmployee)}<span style={{ fontSize: 13, fontWeight: 400 }}>/mo</span></div>
-            <div className="kpi-sub">{fmtMoney(s.totalAnnualEmployee)}/yr · tap for breakdown</div>
+            <div className="kpi-value mono">{fmtMoney(s.totalMonthlyEmployee)}<span style={{ fontSize: 13, fontWeight: 400 }}>/mo</span></div>
+            <div className="kpi-sub">{fmtMoney(s.totalAnnualEmployee)}/yr</div>
           </div>
 
           <div
@@ -474,7 +474,7 @@ export const RetirementView: React.FC<{ onDataChanged?: () => void }> = ({ onDat
             }
           >
             <div className="kpi-label">Employer Match</div>
-            <div className="kpi-value" style={{ color: 'var(--cyan)' }}>+{fmtMoney(s.totalMonthlyEmployer)}<span style={{ fontSize: 13, fontWeight: 400 }}>/mo</span></div>
+            <div className="kpi-value mono" style={{ color: 'var(--cyan)' }}>+{fmtMoney(s.totalMonthlyEmployer)}<span style={{ fontSize: 13, fontWeight: 400 }}>/mo</span></div>
             <div className="kpi-sub">+{fmtMoney(s.totalAnnualEmployer)}/yr free match</div>
           </div>
 
@@ -501,8 +501,8 @@ export const RetirementView: React.FC<{ onDataChanged?: () => void }> = ({ onDat
             }
           >
             <div className="kpi-label">Projected in {horizon} Years</div>
-            <div className="kpi-value" style={{ color: 'var(--accent)' }}>{fmtMoney(activePoint?.totalBalance || 0)}</div>
-            <div className="kpi-sub">@ {s.weightedReturnPct}% avg return · tap breakdown</div>
+            <div className="kpi-value mono" style={{ color: 'var(--accent)' }}>{fmtMoney(activePoint?.totalBalance || 0)}</div>
+            <div className="kpi-sub">@ {s.weightedReturnPct}% avg return</div>
           </div>
         </div>
       )}
@@ -519,11 +519,10 @@ export const RetirementView: React.FC<{ onDataChanged?: () => void }> = ({ onDat
                 Starting {fmtMoney(activePoint.startingPrincipal)} + Contributions {fmtMoney(activePoint.employeeContributions + activePoint.employerMatch)} + Growth <strong style={{ color: 'var(--green)' }}>{fmtMoney(activePoint.investmentGrowth)}</strong>
               </p>
             </div>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <button
                 type="button"
-                className={`btn ${adjustInflation ? 'btn-primary' : 'btn-secondary'}`}
-                style={{ padding: '5px 10px', fontSize: 12 }}
+                className={`btn btn-sm ${adjustInflation ? 'btn-primary' : 'btn-secondary'}`}
                 onClick={() => setAdjustInflation((v) => !v)}
                 title="Adjust projection for 3% annual inflation to show today's purchasing power"
               >
@@ -533,8 +532,7 @@ export const RetirementView: React.FC<{ onDataChanged?: () => void }> = ({ onDat
                 <button
                   key={yr}
                   type="button"
-                  className={`btn ${horizon === yr ? 'btn-primary' : 'btn-secondary'}`}
-                  style={{ padding: '5px 10px', fontSize: 12 }}
+                  className={`btn btn-sm ${horizon === yr ? 'btn-primary' : 'btn-secondary'}`}
                   onClick={() => setHorizon(yr)}
                 >
                   {yr}Y
@@ -559,7 +557,7 @@ export const RetirementView: React.FC<{ onDataChanged?: () => void }> = ({ onDat
                     x="54"
                     y={170 - frac * 138}
                     textAnchor="end"
-                    fontSize="14"
+                    fontSize="17"
                     fill="var(--text-muted)"
                   >
                     {maxChartVal * frac >= 1_000_000
@@ -618,7 +616,7 @@ export const RetirementView: React.FC<{ onDataChanged?: () => void }> = ({ onDat
                 .map((p) => {
                   const x = 60 + (p.year / Math.max(1, horizon)) * 565;
                   return (
-                    <text key={p.year} x={x} y="190" textAnchor="middle" fontSize="14" fill="var(--text-muted)">
+                    <text key={p.year} x={x} y="190" textAnchor="middle" fontSize="17" fill="var(--text-muted)">
                       {p.year === 0 ? 'Today' : `+${p.year}y`}
                     </text>
                   );
@@ -791,7 +789,7 @@ export const RetirementView: React.FC<{ onDataChanged?: () => void }> = ({ onDat
           <div className="modal" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
               <h3 style={{ margin: 0 }}>{editingId ? 'Edit Retirement / Investment Account' : 'Add 401(k) / Retirement Account'}</h3>
-              <button type="button" className="btn btn-secondary" style={{ padding: 6 }} onClick={() => setShowForm(false)}>
+              <button type="button" className="btn btn-secondary btn-sm" style={{ minWidth: 40, minHeight: 40, justifyContent: 'center' }} onClick={() => setShowForm(false)}>
                 <X size={16} />
               </button>
             </div>
@@ -872,16 +870,14 @@ export const RetirementView: React.FC<{ onDataChanged?: () => void }> = ({ onDat
                   <div style={{ display: 'flex', gap: 6 }}>
                     <button
                       type="button"
-                      className={`btn ${matchMode === 'monthly' ? 'btn-primary' : 'btn-secondary'}`}
-                      style={{ padding: '3px 8px', fontSize: 11 }}
+                      className={`btn btn-sm ${matchMode === 'monthly' ? 'btn-primary' : 'btn-secondary'}`}
                       onClick={() => setMatchMode('monthly')}
                     >
                       $/month
                     </button>
                     <button
                       type="button"
-                      className={`btn ${matchMode === 'pct' ? 'btn-primary' : 'btn-secondary'}`}
-                      style={{ padding: '3px 8px', fontSize: 11 }}
+                      className={`btn btn-sm ${matchMode === 'pct' ? 'btn-primary' : 'btn-secondary'}`}
                       onClick={() => setMatchMode('pct')}
                     >
                       % of Salary
@@ -1005,7 +1001,7 @@ export const RetirementView: React.FC<{ onDataChanged?: () => void }> = ({ onDat
                 <h3 style={{ margin: 0 }}>{detailPopup.title}</h3>
                 {detailPopup.subtitle && <p className="muted" style={{ margin: '3px 0 0', fontSize: 12 }}>{detailPopup.subtitle}</p>}
               </div>
-              <button type="button" className="btn btn-secondary" style={{ padding: 6 }} onClick={() => { setDetailPopup(null); setConfirmDeleteId(null); }}>
+              <button type="button" className="btn btn-secondary btn-sm" style={{ minWidth: 40, minHeight: 40, justifyContent: 'center' }} onClick={() => { setDetailPopup(null); setConfirmDeleteId(null); }}>
                 <X size={16} />
               </button>
             </div>

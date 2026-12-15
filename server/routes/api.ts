@@ -419,6 +419,7 @@ apiRouter.get('/security/export-encrypted', (_req, res) => {
     incomeSources: db.prepare('SELECT * FROM income_sources').all(),
   };
   const encrypted = encryptJson(raw, getMasterKey());
+  setMeta('last_backup_at', new Date().toISOString());
   logAudit('ENCRYPTED_BACKUP_EXPORTED', 'Exported AES-256-GCM .vlvault encrypted backup');
   res.json({
     format: 'vaultledger-encrypted-backup-v1',
@@ -426,6 +427,11 @@ apiRouter.get('/security/export-encrypted', (_req, res) => {
     createdAt: new Date().toISOString(),
     payload: encrypted,
   });
+});
+
+apiRouter.post('/security/mark-backup', (_req, res) => {
+  setMeta('last_backup_at', new Date().toISOString());
+  res.json({ ok: true });
 });
 
 apiRouter.post('/security/restore-encrypted', (req, res) => {

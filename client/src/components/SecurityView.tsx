@@ -33,6 +33,15 @@ interface SecurityPayload {
   lastAutoSync: string | null;
   encryptedSecretsCount: number;
   hasPasscode?: boolean;
+  storageHealth?: {
+    persisted: boolean;
+    usageBytes: number;
+    quotaBytes: number;
+    hasMirror: boolean;
+    checkpointCount: number;
+    checkpoints: Array<{ id: string; reason: string; sizeBytes: number; createdAt: string }>;
+    lastBackupAt: string | null;
+  };
   passkeys: Array<{ id: string; label: string; credential_id: string; created_at: string }>;
   secrets: Array<{ id: string; provider: string; label: string; updated_at: string }>;
   recentAudit: Array<{ id: number; event: string; detail: string | null; created_at: string }>;
@@ -44,11 +53,15 @@ export const SecurityView: React.FC<Props> = ({ username, onLock, onDataChanged 
   const [newPass, setNewPass] = useState('');
   const [pin1, setPin1] = useState('');
   const [pin2, setPin2] = useState('');
+  const [confirmCpId, setConfirmCpId] = useState<string | null>(null);
   const [autoLock, setAutoLock] = useState(30);
   const [autoSyncHours, setAutoSyncHours] = useState(24);
   const [autoSnap, setAutoSnap] = useState(true);
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [showArchitecture, setShowArchitecture] = useState(true);
+  const [showArchitecture, setShowArchitecture] = useState(false);
+  const [pendingRestoreText, setPendingRestoreText] = useState<string | null>(null);
+  const [restorePassInput, setRestorePassInput] = useState('');
+  const [restoreBusy, setRestoreBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
@@ -76,7 +89,7 @@ export const SecurityView: React.FC<Props> = ({ username, onLock, onDataChanged 
       });
       setCurrentPass('');
       setNewPass('');
-      setNotice('Master passphrase rotated and all vault credentials re-encrypted.');
+      setNotice('Master password rotated and vault re-encrypted. If you used Quick Passcode or Passkeys, re-enable them below.');
       await load();
     } catch (err) {
       setError((err as Error).message);
@@ -194,37 +207,160 @@ export const SecurityView: React.FC<Props> = ({ username, onLock, onDataChanged 
     }
   };
 
-  const handleExportEncrypted = async () => {
-    const data = await api<Record<string, unknown>>('/security/export-encrypted');
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `vaultledger-${username}-${new Date().toISOString().slice(0, 10)}.vlvault`;
-    a.click();
-    URL.revokeObjectURL(url);
-    setNotice('Downloaded AES-256-GCM encrypted .vlvault backup file.');
-    await load();
-  };
-
-  const handleRestoreEncrypted = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handleRestoreCheckpoint = async (id: string) => {
+    if (confirmCpId !== id) {
+      setConfirmCpId(id);
+      return;
+    }
     setError(null);
     setNotice(null);
     try {
-      const text = await file.text();
+      const res = await api<{ restoredAt: string }>(`/security/checkpoints/${encodeURIComponent(id)}/restore`, {
+        method: 'POST',
+      });
+      setConfirmCpId(null);
+      setNotice(`Recovered vault to checkpoint from ${new Date(res.restoredAt).toLocaleString()}!`);
+      await load();
+      onDataChanged();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const handleExportEncrypted = async () => {
+    setError(null);
+    setNotice(null);
+    try {
+      const data = await api<Record<string, unknown>>('/security/export-encrypted');
+      const filename = `liquid-money-${username}-${new Date().toISOString().slice(0, 10)}.vlvault`;
+      const jsonText = JSON.stringify(data, null, 2);
+
+      // 1. Native Android APK (Capacitor): write to cache & invoke native Android Share/Save sheet
+      const cap = (window as unknown as {
+        Capacitor?: {
+          isNativePlatform?: () => boolean;
+          Plugins?: {
+            Filesystem?: {
+              writeFile: (opts: { path: string; data: string; directory: string; encoding: string }) => Promise<{ uri: string }>;
+            };
+            Share?: {
+              share: (opts: { title: string; text?: string; url: string; dialogTitle?: string }) => Promise<unknown>;
+            };
+          };
+        };
+      }).Capacitor;
+
+      if (cap?.isNativePlatform?.() && cap.Plugins?.Filesystem && cap.Plugins?.Share) {
+        try {
+          const written = await cap.Plugins.Filesystem.writeFile({
+            path: filename,
+            data: jsonText,
+            directory: 'CACHE',
+            encoding: 'utf8',
+          });
+          await cap.Plugins.Share.share({
+            title: 'Liquid Money Encrypted Backup',
+            text: 'Save this encrypted .vlvault backup to Google Drive or Files.',
+            url: written.uri,
+            dialogTitle: 'Save Encrypted Backup',
+          });
+          await api('/security/mark-backup', { method: 'POST' });
+          setNotice('Saved/shared encrypted .vlvault backup! Keep it safe in Google Drive or Files.');
+          await load();
+          return;
+        } catch (err) {
+          const msg = (err as Error)?.message || '';
+          if (/cancel|abort|dismiss/i.test(msg)) {
+            setNotice('Backup share cancelled — nothing was saved yet.');
+            return;
+          }
+          // Fall through to browser share / download if plugin threw a non-cancel error
+        }
+      }
+
+      const blob = new Blob([jsonText], { type: 'application/json' });
+
+      // 2. Mobile PWA Web Share API (iPhone Safari / Android Chrome -> iCloud Drive / Google Drive / Files)
+      try {
+        const file = new File([blob], filename, { type: 'application/json' });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            title: 'Liquid Money Encrypted Backup',
+            text: 'Encrypted backup of your Liquid Money vault (requires your password or passcode to open).',
+            files: [file],
+          });
+          await api('/security/mark-backup', { method: 'POST' });
+          setNotice('Saved/shared encrypted .vlvault backup! Keep it in iCloud Drive, Google Drive, or Files.');
+          await load();
+          return;
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') {
+          setNotice('Backup share cancelled — tap again whenever you want to save to iCloud/Drive.');
+          return;
+        }
+        // Fall back to direct download if Web Share files unsupported
+      }
+
+      // 3. Direct File Download (Desktop & fallback browsers)
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      await api('/security/mark-backup', { method: 'POST' });
+      setNotice('Downloaded AES-256-GCM encrypted .vlvault backup file.');
+      await load();
+    } catch (err) {
+      setError((err as Error).message || 'Could not export backup.');
+    }
+  };
+
+  const submitRestoreEncrypted = async (backupText: string, backupPassphrase?: string) => {
+    setError(null);
+    setNotice(null);
+    setRestoreBusy(true);
+    try {
       const res = await api<{ restored: { accounts: number; transactions: number; orders: number } }>(
         '/security/restore-encrypted',
-        { method: 'POST', body: JSON.stringify({ backup: text }) }
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            backup: backupText,
+            backupPassphrase: backupPassphrase || undefined,
+          }),
+        }
       );
+      setPendingRestoreText(null);
+      setRestorePassInput('');
       setNotice(
         `Restored encrypted .vlvault backup: ${res.restored.accounts} accounts, ${res.restored.transactions} transactions, ${res.restored.orders} receipts.`
       );
       await load();
       onDataChanged();
     } catch (err) {
-      setError((err as Error).message);
+      const msg = (err as Error).message || 'Restore failed.';
+      if (msg.includes('BACKUP_PASSPHRASE_REQUIRED')) {
+        setPendingRestoreText(backupText);
+        setRestorePassInput('');
+        setError(null);
+      } else {
+        setError(msg);
+      }
+    } finally {
+      setRestoreBusy(false);
+    }
+  };
+
+  const handleRestoreEncrypted = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      await submitRestoreEncrypted(text);
     } finally {
       e.target.value = '';
     }
@@ -236,9 +372,11 @@ export const SecurityView: React.FC<Props> = ({ username, onLock, onDataChanged 
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `vaultledger-export-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `liquid-money-export-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
     setNotice('Downloaded plaintext JSON export (bank API tokens excluded).');
     await load();
   };
@@ -292,6 +430,90 @@ export const SecurityView: React.FC<Props> = ({ username, onLock, onDataChanged 
 
       {notice && <div className="alert-banner alert-success">{notice}</div>}
       {error && <div className="alert-banner alert-error">{error}</div>}
+
+      {/* Triple-Layer Zero-Data-Loss Protection & Instant Recovery */}
+      <div className="card" style={{ marginBottom: 18, borderColor: 'rgba(16, 185, 129, 0.4)' }}>
+        <div className="card-header">
+          <div className="card-title">
+            <ShieldCheck size={17} color="#10b981" /> Data Safety &amp; Zero-Loss Protection
+          </div>
+          <span className="pill" style={{ background: 'rgba(16,185,129,0.16)', color: '#34d399' }}>
+            {sec.storageHealth?.persisted ? 'OS Persistent Storage Active' : 'Encrypted On-Device'}
+          </span>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 210px), 1fr))', gap: 10, marginBottom: 12 }}>
+          <div style={{ padding: 11, borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Layer 1: Persistent Storage</div>
+            <div style={{ fontWeight: 700, fontSize: 13.5, color: sec.storageHealth?.persisted ? '#34d399' : '#f59e0b', marginTop: 2 }}>
+              {sec.storageHealth?.persisted ? 'Protected from Cleanup' : 'Install App for Full OS Lock'}
+            </div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-dim)', marginTop: 2 }}>
+              {sec.storageHealth?.hasMirror ? 'Encrypted mirror active for self-healing recovery.' : 'Stored encrypted on-device.'}
+            </div>
+          </div>
+          <div style={{ padding: 11, borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Layer 2: Auto Recovery Points</div>
+            <div style={{ fontWeight: 700, fontSize: 13.5, color: '#67e8f9', marginTop: 2 }}>
+              {sec.storageHealth ? `${sec.storageHealth.checkpointCount} Encrypted Snapshot(s)` : 'Local SQLite File'}
+            </div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-dim)', marginTop: 2 }}>
+              Auto-saved before any reset or restore so accidents are reversible.
+            </div>
+          </div>
+          <div style={{ padding: 11, borderRadius: 10, background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Layer 3: Off-Phone Cloud Backup</div>
+            <div style={{ fontWeight: 700, fontSize: 13.5, color: sec.storageHealth?.lastBackupAt ? '#34d399' : '#f59e0b', marginTop: 2 }}>
+              {sec.storageHealth?.lastBackupAt
+                ? `Saved ${new Date(sec.storageHealth.lastBackupAt).toLocaleDateString()}`
+                : 'Not Saved Yet (Recommended)'}
+            </div>
+            <button type="button" className="btn btn-emerald btn-sm" style={{ marginTop: 6 }} onClick={handleExportEncrypted}>
+              <Download size={13} /> Save to Files / iCloud / Drive
+            </button>
+          </div>
+        </div>
+
+        {sec.storageHealth && sec.storageHealth.checkpoints.length > 0 && (
+          <div style={{ paddingTop: 10, borderTop: '1px solid var(--border)' }}>
+            <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 8 }}>
+              1-Tap Undo / Recovery Checkpoints (Encrypted):
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {sec.storageHealth.checkpoints.map((cp) => (
+                <div
+                  key={cp.id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: 8,
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    background: 'var(--bg-subtle)',
+                    border: '1px solid var(--border)',
+                    fontSize: 12.5,
+                  }}
+                >
+                  <div>
+                    <strong>{cp.reason}</strong>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                      {new Date(cp.createdAt).toLocaleString()} · {Math.round(cp.sizeBytes / 1024)} KB
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${confirmCpId === cp.id ? 'btn-danger' : 'btn-secondary'}`}
+                    onClick={() => handleRestoreCheckpoint(cp.id)}
+                  >
+                    {confirmCpId === cp.id ? 'Tap Again to Restore' : 'Restore This Point'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Plain-English Vault Security & Zero-Transmission Architecture Explainer */}
       <div className="card" style={{ marginBottom: 18, borderColor: 'rgba(16, 185, 129, 0.3)' }}>
@@ -562,7 +784,7 @@ export const SecurityView: React.FC<Props> = ({ username, onLock, onDataChanged 
             </button>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
             <Clock size={14} color="#f59e0b" />
             <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>Auto-lock:</span>
             <select
@@ -675,10 +897,11 @@ export const SecurityView: React.FC<Props> = ({ username, onLock, onDataChanged 
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
-                    style={{ padding: 2 }}
+                    style={{ minWidth: 34, minHeight: 34, padding: 6 }}
+                    aria-label={`Remove ${s.label}`}
                     onClick={() => handleDeleteSecret(s.id)}
                   >
-                    <Trash2 size={12} />
+                    <Trash2 size={14} />
                   </button>
                 </div>
               ))}
@@ -739,6 +962,60 @@ export const SecurityView: React.FC<Props> = ({ username, onLock, onDataChanged 
           </div>
         </div>
       </div>
+
+      {/* Cross-Device / New-Phone Portable Backup Passphrase Modal */}
+      {pendingRestoreText && (
+        <div className="modal-backdrop" onClick={() => !restoreBusy && setPendingRestoreText(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ fontSize: 17, fontWeight: 700, marginBottom: 6 }}>
+              Unlock Cross-Device Backup
+            </h3>
+            <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 14, lineHeight: 1.5 }}>
+              This <code>.vlvault</code> backup was created on another phone or with a different
+              password/passcode. Enter the password or 4–6 digit passcode that locked this backup file:
+            </p>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (pendingRestoreText && restorePassInput) {
+                  submitRestoreEncrypted(pendingRestoreText, restorePassInput);
+                }
+              }}
+              style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+            >
+              <div className="field">
+                <label htmlFor="restore-pass-input">Original Backup Password or Passcode</label>
+                <input
+                  id="restore-pass-input"
+                  type="password"
+                  className="input"
+                  placeholder="Enter backup password or 4–6 digit PIN"
+                  value={restorePassInput}
+                  onChange={(e) => setRestorePassInput(e.target.value)}
+                  autoFocus
+                  required
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={restoreBusy}
+                  onClick={() => {
+                    setPendingRestoreText(null);
+                    setRestorePassInput('');
+                  }}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-emerald btn-sm" disabled={restoreBusy}>
+                  {restoreBusy ? 'Decrypting & Restoring...' : 'Unlock & Restore Backup'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

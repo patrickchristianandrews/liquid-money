@@ -5,8 +5,20 @@ import { preloadBrowserTaxTables } from './browserTaxLoader';
 // Also acts as the drop-in alias for `server/db/database.js` when compiled in Static PWA mode!
 
 const IDB_NAME = 'liquid-money-encrypted-vaults';
-const IDB_VERSION = 1;
+const IDB_VERSION = 2;
 const STORE_VAULTS = 'vaults';
+const STORE_CHECKPOINTS = 'vault_checkpoints';
+const MIRROR_PREFIX = 'lm_vault_mirror_v1_';
+
+export interface StoredCheckpoint {
+  id: string;
+  username: string;
+  reason: string;
+  ivB64: string;
+  ciphertextB64: string;
+  sizeBytes: number;
+  createdAt: string;
+}
 
 export interface StoredBrowserVault {
   username: string;
@@ -62,40 +74,158 @@ function openIdb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(STORE_VAULTS)) {
         db.createObjectStore(STORE_VAULTS, { keyPath: 'username' });
       }
+      if (!db.objectStoreNames.contains(STORE_CHECKPOINTS)) {
+        const cp = db.createObjectStore(STORE_CHECKPOINTS, { keyPath: 'id' });
+        cp.createIndex('by_username', 'username', { unique: false });
+      }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
 }
 
+async function requestPersistentStorage(): Promise<boolean> {
+  try {
+    if (navigator.storage?.persisted && (await navigator.storage.persisted())) return true;
+    if (navigator.storage?.persist) return await navigator.storage.persist();
+  } catch {
+    // ignore unsupported browsers
+  }
+  return false;
+}
+
+function writeMirrorBackup(rec: StoredBrowserVault): void {
+  try {
+    // Only mirror to localStorage when encrypted payload is compact (< 2.2 MB);
+    // remove any stale mirror if vault grows past the mirror cap so we never restore outdated data!
+    if (rec.ciphertextB64.length < 2_200_000) {
+      localStorage.setItem(`${MIRROR_PREFIX}${rec.username}`, JSON.stringify(rec));
+    } else {
+      localStorage.removeItem(`${MIRROR_PREFIX}${rec.username}`);
+    }
+  } catch {
+    try {
+      localStorage.removeItem(`${MIRROR_PREFIX}${rec.username}`);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function readAllMirrorBackups(): StoredBrowserVault[] {
+  const out: StoredBrowserVault[] = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith(MIRROR_PREFIX)) continue;
+      const raw = localStorage.getItem(k);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as StoredBrowserVault;
+      if (parsed?.username && parsed?.ciphertextB64 && parsed?.ivB64) {
+        out.push(parsed);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return out;
+}
+
 async function idbGetAllVaults(): Promise<StoredBrowserVault[]> {
   const db = await openIdb();
-  return new Promise((resolve, reject) => {
+  const idbList = await new Promise<StoredBrowserVault[]>((resolve, reject) => {
     const tx = db.transaction(STORE_VAULTS, 'readonly');
     const req = tx.objectStore(STORE_VAULTS).getAll();
     req.onsuccess = () => resolve((req.result || []) as StoredBrowserVault[]);
     req.onerror = () => reject(req.error);
   });
+  // Self-healing recovery: if IndexedDB was cleared by OS pressure, restore any encrypted mirrors automatically!
+  if (idbList.length === 0) {
+    const mirrors = readAllMirrorBackups();
+    for (const m of mirrors) {
+      try {
+        await idbPutVault(m);
+        idbList.push(m);
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return idbList;
 }
 
 async function idbGetVault(username: string): Promise<StoredBrowserVault | undefined> {
   const db = await openIdb();
-  return new Promise((resolve, reject) => {
+  const rec = await new Promise<StoredBrowserVault | undefined>((resolve, reject) => {
     const tx = db.transaction(STORE_VAULTS, 'readonly');
     const req = tx.objectStore(STORE_VAULTS).get(username);
     req.onsuccess = () => resolve(req.result as StoredBrowserVault | undefined);
     req.onerror = () => reject(req.error);
   });
+  if (rec) return rec;
+  // Fallback to encrypted localStorage mirror if missing from IndexedDB
+  try {
+    const raw = localStorage.getItem(`${MIRROR_PREFIX}${username}`);
+    if (raw) {
+      const parsed = JSON.parse(raw) as StoredBrowserVault;
+      if (parsed?.username === username && parsed?.ciphertextB64) {
+        await idbPutVault(parsed);
+        return parsed;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return undefined;
 }
 
 async function idbPutVault(rec: StoredBrowserVault): Promise<void> {
   const db = await openIdb();
-  return new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE_VAULTS, 'readwrite');
     tx.objectStore(STORE_VAULTS).put(rec);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
+  writeMirrorBackup(rec);
+}
+
+async function idbListCheckpoints(username: string): Promise<StoredCheckpoint[]> {
+  const db = await openIdb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_CHECKPOINTS, 'readonly');
+    const idx = tx.objectStore(STORE_CHECKPOINTS).index('by_username');
+    const req = idx.getAll(username);
+    req.onsuccess = () => {
+      const rows = ((req.result || []) as StoredCheckpoint[]).sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt)
+      );
+      resolve(rows);
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbSaveCheckpoint(cp: StoredCheckpoint, maxKeep = 5): Promise<void> {
+  const db = await openIdb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_CHECKPOINTS, 'readwrite');
+    tx.objectStore(STORE_CHECKPOINTS).put(cp);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  // Prune older checkpoints beyond maxKeep
+  const all = await idbListCheckpoints(cp.username);
+  if (all.length > maxKeep) {
+    const toDelete = all.slice(maxKeep);
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_CHECKPOINTS, 'readwrite');
+      const store = tx.objectStore(STORE_CHECKPOINTS);
+      for (const old of toDelete) store.delete(old.id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  }
 }
 
 async function deriveAesKey(passphrase: string, salt: Uint8Array): Promise<CryptoKey> {
@@ -213,6 +343,48 @@ async function decryptBytes(key: CryptoKey, ivB64: string, ciphertextB64: string
     ct as BufferSource
   );
   return new Uint8Array(pt);
+}
+
+export async function encryptPortableBackupWithActiveKey(data: unknown): Promise<{
+  envelope: string;
+  saltB64: string;
+  iterations: number;
+}> {
+  if (!activeSession) throw new Error('Vault is locked.');
+  const raw = new TextEncoder().encode(JSON.stringify(data));
+  const { ivB64, ciphertextB64 } = await encryptBytes(activeSession.key, raw);
+  return {
+    envelope: JSON.stringify({ v: 2, alg: 'AES-256-GCM', iv: ivB64, ct: ciphertextB64 }),
+    saltB64: toB64(activeSession.salt),
+    iterations: PBKDF2_ITERATIONS,
+  };
+}
+
+export async function decryptPortableBackup<T>(
+  envelopeStr: string,
+  saltB64?: string,
+  backupPassphrase?: string
+): Promise<T> {
+  const env = JSON.parse(envelopeStr) as { iv: string; ct: string };
+  // 1. If user supplied an explicit backup passphrase + file has salt, decrypt directly (works on ANY new phone!)
+  if (backupPassphrase && saltB64) {
+    const key = await deriveAesKey(backupPassphrase, fromB64(saltB64));
+    const raw = await decryptBytes(key, env.iv, env.ct);
+    return JSON.parse(new TextDecoder().decode(raw)) as T;
+  }
+  // 2. Otherwise try the currently unlocked vault's active key (1-tap restore on same vault)
+  if (!activeSession) throw new Error('Vault is locked.');
+  try {
+    const raw = await decryptBytes(activeSession.key, env.iv, env.ct);
+    return JSON.parse(new TextDecoder().decode(raw)) as T;
+  } catch {
+    if (saltB64) {
+      const err = new Error('BACKUP_PASSPHRASE_REQUIRED') as Error & { code?: string };
+      err.code = 'BACKUP_PASSPHRASE_REQUIRED';
+      throw err;
+    }
+    throw new Error('Could not decrypt backup. Ensure you are using the original vault passphrase.');
+  }
 }
 
 export async function encryptJsonWithActiveKey(data: unknown): Promise<string> {
@@ -596,6 +768,92 @@ export function logAudit(event: string, detail?: string): void {
 }
 
 let persistQueue: Promise<void> = Promise.resolve();
+let lastAutoCheckpointAt = 0;
+
+export async function saveBrowserCheckpoint(reason = 'Automatic recovery checkpoint'): Promise<void> {
+  const s = getActiveSession();
+  if (!s) return;
+  try {
+    const bytes = s.db.exportBytes();
+    const { ivB64, ciphertextB64 } = await encryptBytes(s.key, bytes);
+    const now = new Date().toISOString();
+    await idbSaveCheckpoint({
+      id: `cp-${s.username}-${Date.now()}`,
+      username: s.username,
+      reason,
+      ivB64,
+      ciphertextB64,
+      sizeBytes: bytes.byteLength,
+      createdAt: now,
+    });
+    lastAutoCheckpointAt = Date.now();
+  } catch {
+    // Never block user save if checkpoint fails
+  }
+}
+
+export async function listBrowserCheckpoints() {
+  const s = getActiveSession();
+  if (!s) return [];
+  const rows = await idbListCheckpoints(s.username);
+  return rows.map((r) => ({
+    id: r.id,
+    reason: r.reason,
+    sizeBytes: r.sizeBytes,
+    createdAt: r.createdAt,
+  }));
+}
+
+export async function restoreBrowserCheckpoint(checkpointId: string): Promise<{ restoredAt: string }> {
+  const s = getActiveSession();
+  if (!s) throw new Error('Vault is locked.');
+  const rows = await idbListCheckpoints(s.username);
+  const target = rows.find((r) => r.id === checkpointId);
+  if (!target) throw new Error('Recovery checkpoint not found.');
+
+  // Save a safety checkpoint of the CURRENT state right before rolling back
+  await saveBrowserCheckpoint('Before checkpoint restore');
+
+  const dbBytes = await decryptBytes(s.key, target.ivB64, target.ciphertextB64);
+  const SQL = await getSqlJs();
+  const rawDb = new SQL.Database(dbBytes);
+  const db = new BrowserDatabaseSync(rawDb);
+  initSchema(db);
+  s.db.close();
+  s.db = db;
+  logAudit('CHECKPOINT_RESTORED', `Restored local encrypted recovery checkpoint from ${target.createdAt}`);
+  await persistActiveVault(true);
+  return { restoredAt: target.createdAt };
+}
+
+export async function getBrowserStorageHealth() {
+  const s = getActiveSession();
+  let persisted = false;
+  let usageBytes = 0;
+  let quotaBytes = 0;
+  try {
+    if (navigator.storage?.persisted) persisted = await navigator.storage.persisted();
+    if (navigator.storage?.estimate) {
+      const est = await navigator.storage.estimate();
+      usageBytes = est.usage || 0;
+      quotaBytes = est.quota || 0;
+    }
+  } catch {
+    // ignore
+  }
+  const checkpoints = s ? await listBrowserCheckpoints() : [];
+  const lastBackupAt = s ? getMeta('last_backup_at') : null;
+  const hasMirror = s ? Boolean(localStorage.getItem(`${MIRROR_PREFIX}${s.username}`)) : false;
+  return {
+    persisted,
+    usageBytes,
+    quotaBytes,
+    hasMirror,
+    checkpointCount: checkpoints.length,
+    checkpoints,
+    lastBackupAt,
+  };
+}
 
 export async function persistActiveVault(force = false): Promise<void> {
   const run = async () => {
@@ -627,6 +885,20 @@ export async function persistActiveVault(force = false): Promise<void> {
         createdAt: snapSession.createdAt,
         updatedAt: new Date().toISOString(),
       });
+      // Periodically keep rolling encrypted recovery checkpoints (every 5 min on active changes)
+      if (Date.now() - lastAutoCheckpointAt > 5 * 60 * 1000) {
+        const nowIso = new Date().toISOString();
+        await idbSaveCheckpoint({
+          id: `cp-${snapSession.username}-${Date.now()}`,
+          username: snapSession.username,
+          reason: 'Automatic safety checkpoint',
+          ivB64,
+          ciphertextB64,
+          sizeBytes: bytes.byteLength,
+          createdAt: nowIso,
+        });
+        lastAutoCheckpointAt = Date.now();
+      }
       // Guard against post-lock session-resume key resurrection
       if (activeSession === snapSession) {
         await saveSessionResume(snapSession);
@@ -739,6 +1011,7 @@ export async function setupBrowserVault(params: {
   if (params.onAfterInit) {
     params.onAfterInit();
   }
+  await requestPersistentStorage();
   await persistActiveVault(true);
 
   const pinToWrap = params.usePasscodeOnly ? primarySecret : cleanPin;
@@ -799,6 +1072,7 @@ export async function unlockBrowserVault(username: string, passphrase: string) {
     autoLockMinutes: Number(autoLockRow?.value || 30),
   };
   logAudit('VAULT_UNLOCKED', 'Unlocked on-device encrypted vault');
+  await requestPersistentStorage();
   await persistActiveVault(true);
   return { username: rec.username, displayName: rec.displayName, csrfToken: 'local-browser-vault' };
 }
@@ -806,8 +1080,24 @@ export async function unlockBrowserVault(username: string, passphrase: string) {
 export function lockBrowserVault(): void {
   clearSessionResume();
   if (activeSession) {
-    activeSession.db.close();
+    const closing = activeSession;
     activeSession = null;
+    // Wait for any in-flight persistQueue write to finish before closing SQLite handle so no queued write is lost
+    persistQueue = persistQueue
+      .then(() => {
+        try {
+          closing.db.close();
+        } catch {
+          // ignore
+        }
+      })
+      .catch(() => {
+        try {
+          closing.db.close();
+        } catch {
+          // ignore
+        }
+      });
   }
 }
 
@@ -1036,6 +1326,7 @@ export async function unlockBrowserVaultWithPasscode(username: string, passcode:
     autoLockMinutes: Number(autoLockRow?.value || 30),
   };
   logAudit('VAULT_UNLOCKED_PASSCODE', 'Unlocked on-device vault with Quick Passcode');
+  await requestPersistentStorage();
   await persistActiveVault(true);
   return { username: rec.username, displayName: rec.displayName, csrfToken: 'local-browser-vault' };
 }
@@ -1049,12 +1340,25 @@ export async function changeBrowserPassphrase(currentPassphrase: string, newPass
     }
     const rec = await idbGetVault(s.username);
     if (!rec) throw new Error('Vault record missing.');
-    // Verify current passphrase first
-    const testKey = await deriveAesKey(currentPassphrase, fromB64(rec.saltB64));
+    // Verify current passphrase (or current PIN if this vault was created Passcode-Only and PIN was rotated!)
+    let verified = false;
     try {
+      const testKey = await deriveAesKey(currentPassphrase, fromB64(rec.saltB64));
       await decryptBytes(testKey, rec.ivB64, rec.ciphertextB64);
+      verified = true;
     } catch {
-      throw new Error('Current passphrase is incorrect.');
+      if (rec.passcode?.isPasscodeOnly) {
+        try {
+          const pinKey = await deriveAesKey(currentPassphrase.trim(), fromB64(rec.passcode.saltB64));
+          await decryptBytes(pinKey, rec.passcode.wrappedKeyIvB64, rec.passcode.wrappedKeyCtB64);
+          verified = true;
+        } catch {
+          verified = false;
+        }
+      }
+    }
+    if (!verified) {
+      throw new Error('Current passphrase / passcode is incorrect.');
     }
 
     const newSalt = crypto.getRandomValues(new Uint8Array(16));
@@ -1107,6 +1411,27 @@ export async function changeBrowserPassphrase(currentPassphrase: string, newPass
       passcode: null,
       createdAt: s.createdAt,
       updatedAt: now,
+    });
+    // Replace old-key checkpoints with a fresh checkpoint encrypted under the new key
+    const oldCps = await idbListCheckpoints(s.username);
+    if (oldCps.length > 0) {
+      const idb = await openIdb();
+      await new Promise<void>((resolve) => {
+        const tx = idb.transaction(STORE_CHECKPOINTS, 'readwrite');
+        const store = tx.objectStore(STORE_CHECKPOINTS);
+        for (const old of oldCps) store.delete(old.id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    }
+    await idbSaveCheckpoint({
+      id: `cp-${s.username}-${Date.now()}`,
+      username: s.username,
+      reason: 'After passphrase rotation',
+      ivB64,
+      ciphertextB64,
+      sizeBytes: bytes.byteLength,
+      createdAt: now,
     });
     if (activeSession === s) {
       await saveSessionResume(s);

@@ -425,15 +425,17 @@ export const CashflowView: React.FC<{ onDataChanged?: () => void; onNavigate?: (
             </div>
 
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 4 }}>
-                <span style={{ color: 'var(--amber)', fontWeight: 600 }}>
-                  Total Spending (Fixed Bills {fmtMoney(s.monthlyFixedBills)} + Everyday {fmtMoney(s.monthlyVariableSpend)})
-                </span>
-                <strong>{fmtMoney(s.totalMonthlyOutflow)}/mo</strong>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, fontSize: 13, marginBottom: 4 }}>
+                <span style={{ color: 'var(--amber)', fontWeight: 600 }}>Total Spending</span>
+                <strong className="mono">{fmtMoney(s.totalMonthlyOutflow)}/mo</strong>
               </div>
               <div style={{ display: 'flex', height: 14, borderRadius: 99, overflow: 'hidden', background: 'rgba(15,23,42,0.75)' }}>
                 <div style={{ width: `${fixedBarPct}%`, background: '#f59e0b' }} title={`Fixed Bills: ${fmtMoney(s.monthlyFixedBills)}`} />
                 <div style={{ width: `${varBarPct}%`, background: '#ef4444' }} title={`Everyday Spend: ${fmtMoney(s.monthlyVariableSpend)}`} />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4 }}>
+                <span>Fixed Bills: <strong className="mono">{fmtMoney(s.monthlyFixedBills)}</strong></span>
+                <span>Everyday Spend: <strong className="mono">{fmtMoney(s.monthlyVariableSpend)}</strong></span>
               </div>
             </div>
           </div>
@@ -466,7 +468,7 @@ export const CashflowView: React.FC<{ onDataChanged?: () => void; onNavigate?: (
             }
           >
             <div className="kpi-label">Monthly Incoming</div>
-            <div className="kpi-value" style={{ color: 'var(--green)' }}>{fmtMoney(s.monthlyIncoming)}</div>
+            <div className="kpi-value mono" style={{ color: 'var(--green)' }}>{fmtMoney(s.monthlyIncoming)}</div>
             <div className="kpi-sub">Logged this month: {fmtMoney(s.loggedIncomeThisMonth)}</div>
           </div>
 
@@ -487,8 +489,8 @@ export const CashflowView: React.FC<{ onDataChanged?: () => void; onNavigate?: (
             }
           >
             <div className="kpi-label">Fixed Monthly Bills</div>
-            <div className="kpi-value" style={{ color: 'var(--amber)' }}>{fmtMoney(s.monthlyFixedBills)}</div>
-            <div className="kpi-sub">{data?.fixedBills.length || 0} recurring bill{data?.fixedBills.length === 1 ? '' : 's'} · tap list</div>
+            <div className="kpi-value mono" style={{ color: 'var(--amber)' }}>{fmtMoney(s.monthlyFixedBills)}</div>
+            <div className="kpi-sub">{data?.fixedBills.length || 0} recurring bill{data?.fixedBills.length === 1 ? '' : 's'}</div>
           </div>
 
           <div
@@ -508,8 +510,8 @@ export const CashflowView: React.FC<{ onDataChanged?: () => void; onNavigate?: (
             }
           >
             <div className="kpi-label">Everyday Variable Spend</div>
-            <div className="kpi-value" style={{ color: 'var(--red)' }}>{fmtMoney(s.monthlyVariableSpend)}</div>
-            <div className="kpi-sub">Groceries, dining, shopping · tap breakdown</div>
+            <div className="kpi-value mono" style={{ color: 'var(--red)' }}>{fmtMoney(s.monthlyVariableSpend)}</div>
+            <div className="kpi-sub">Groceries, dining, shopping</div>
           </div>
 
           <div
@@ -536,7 +538,7 @@ export const CashflowView: React.FC<{ onDataChanged?: () => void; onNavigate?: (
             }
           >
             <div className="kpi-label">{s.monthlyNetSurplus >= 0 ? 'Monthly Surplus' : 'Monthly Shortfall'}</div>
-            <div className="kpi-value" style={{ color: s.monthlyNetSurplus >= 0 ? 'var(--green)' : 'var(--red)' }}>
+            <div className="kpi-value mono" style={{ color: s.monthlyNetSurplus >= 0 ? 'var(--green)' : 'var(--red)' }}>
               {s.monthlyNetSurplus >= 0 ? '+' : ''}{fmtMoney(s.monthlyNetSurplus)}
             </div>
             <div className="kpi-sub">
@@ -550,31 +552,31 @@ export const CashflowView: React.FC<{ onDataChanged?: () => void; onNavigate?: (
         </div>
       )}
 
-      {/* Quick-Add Common Bills Strip */}
-      <div className="panel">
-        <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Quick-Add Any Monthly Bill (1 Tap):</div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {BILL_PRESETS.filter((p) => p.key !== 'custom').slice(0, 9).map((preset) => (
+      {/* Quick-Add Common Bills Strip — shown cleanly when user has no bills yet */}
+      {(!data || data.fixedBills.length === 0) && (
+        <div className="panel">
+          <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Quick-Add Any Monthly Bill (1 Tap):</div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {BILL_PRESETS.filter((p) => p.key !== 'custom').slice(0, 9).map((preset) => (
+              <button
+                key={preset.key}
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => openAddBill(preset.key)}
+              >
+                + {preset.name}
+              </button>
+            ))}
             <button
-              key={preset.key}
               type="button"
-              className="btn btn-secondary"
-              style={{ fontSize: 12, padding: '5px 10px' }}
-              onClick={() => openAddBill(preset.key)}
+              className="btn btn-secondary btn-sm"
+              onClick={() => openAddBill('custom')}
             >
-              + {preset.name}
+              + Any Other Bill
             </button>
-          ))}
-          <button
-            type="button"
-            className="btn btn-secondary"
-            style={{ fontSize: 12, padding: '5px 10px' }}
-            onClick={() => openAddBill('custom')}
-          >
-            + Any Other Bill
-          </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Two-Column: Income Sources & Fixed Bills */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: 16 }}>
@@ -584,7 +586,7 @@ export const CashflowView: React.FC<{ onDataChanged?: () => void; onNavigate?: (
             <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 6, fontSize: 15 }}>
               <Wallet size={16} color="var(--green)" /> Income Sources
             </h3>
-            <button type="button" className="btn btn-secondary" style={{ padding: '4px 10px', fontSize: 12 }} onClick={openAddIncome}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={openAddIncome}>
               <Plus size={13} /> Add
             </button>
           </div>
@@ -658,7 +660,7 @@ export const CashflowView: React.FC<{ onDataChanged?: () => void; onNavigate?: (
                 </span>
               )}
             </h3>
-            <button type="button" className="btn btn-secondary" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => openAddBill('rent')}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => openAddBill('rent')}>
               <Plus size={13} /> Add Bill
             </button>
           </div>
@@ -702,7 +704,7 @@ export const CashflowView: React.FC<{ onDataChanged?: () => void; onNavigate?: (
                     })
                   }
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
                     <button
                       type="button"
                       aria-label={b.paidThisMonth ? `Unmark ${b.name} paid` : `Mark ${b.name} paid this month`}
@@ -736,30 +738,32 @@ export const CashflowView: React.FC<{ onDataChanged?: () => void; onNavigate?: (
                         {b.paidThisMonth && <CheckCircle2 size={15} />}
                       </span>
                     </button>
-                    <div>
+                    <div style={{ minWidth: 0, flex: 1 }}>
                       <div
                         style={{
                           fontWeight: 600,
                           fontSize: 14,
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 6,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
                           textDecoration: b.paidThisMonth ? 'line-through' : 'none',
                           opacity: b.paidThisMonth ? 0.65 : 1,
                         }}
                       >
                         {b.name}
+                      </div>
+                      <div className="muted" style={{ fontSize: 11, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
                         <span className="badge" style={{ fontSize: 10 }}>
                           {b.source === 'mortgage' ? 'Mortgage' : b.source === 'subscription' ? 'Sub' : b.category}
                         </span>
-                      </div>
-                      <div className="muted" style={{ fontSize: 11 }}>
-                        {b.paidThisMonth ? 'Paid this month · ' : ''}
-                        {b.dueDay ? `Due day ${b.dueDay}` : 'Recurring'} · {b.notes || CADENCE_LABELS[b.cadence] || b.cadence}
+                        <span>
+                          {b.paidThisMonth ? 'Paid · ' : ''}
+                          {b.dueDay ? `Due day ${b.dueDay}` : 'Recurring'} · {b.notes || CADENCE_LABELS[b.cadence] || b.cadence}
+                        </span>
                       </div>
                     </div>
                   </div>
-                  <strong style={{ color: b.paidThisMonth ? 'var(--green)' : 'var(--amber)', fontSize: 14 }}>
+                  <strong className="mono" style={{ color: b.paidThisMonth ? 'var(--green)' : 'var(--amber)', fontSize: 14, flexShrink: 0, marginLeft: 8 }}>
                     -{fmtMoney(b.monthlyAmount)}/mo
                   </strong>
                 </div>
@@ -806,7 +810,7 @@ export const CashflowView: React.FC<{ onDataChanged?: () => void; onNavigate?: (
           <div className="modal" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
               <h3 style={{ margin: 0 }}>{editingIncomeId ? 'Edit Income Source' : 'Add Income (Any Source)'}</h3>
-              <button type="button" className="btn btn-secondary" style={{ padding: 6 }} onClick={() => setShowIncomeModal(false)}>
+              <button type="button" className="btn btn-secondary btn-sm" style={{ minWidth: 40, minHeight: 40, justifyContent: 'center' }} onClick={() => setShowIncomeModal(false)}>
                 <X size={16} />
               </button>
             </div>
@@ -909,7 +913,7 @@ export const CashflowView: React.FC<{ onDataChanged?: () => void; onNavigate?: (
           <div className="modal" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
               <h3 style={{ margin: 0 }}>{editingBillId ? 'Edit Bill' : 'Add Regular Bill'}</h3>
-              <button type="button" className="btn btn-secondary" style={{ padding: 6 }} onClick={() => setShowBillModal(false)}>
+              <button type="button" className="btn btn-secondary btn-sm" style={{ minWidth: 40, minHeight: 40, justifyContent: 'center' }} onClick={() => setShowBillModal(false)}>
                 <X size={16} />
               </button>
             </div>
@@ -1034,7 +1038,7 @@ export const CashflowView: React.FC<{ onDataChanged?: () => void; onNavigate?: (
                 <h3 style={{ margin: 0 }}>{popup.title}</h3>
                 {popup.subtitle && <p className="muted" style={{ margin: '3px 0 0', fontSize: 12 }}>{popup.subtitle}</p>}
               </div>
-              <button type="button" className="btn btn-secondary" style={{ padding: 6 }} onClick={() => { setPopup(null); setConfirmDeleteId(null); }}>
+              <button type="button" className="btn btn-secondary btn-sm" style={{ minWidth: 40, minHeight: 40, justifyContent: 'center' }} onClick={() => { setPopup(null); setConfirmDeleteId(null); }}>
                 <X size={16} />
               </button>
             </div>

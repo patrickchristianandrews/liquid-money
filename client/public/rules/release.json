@@ -1,10 +1,11 @@
 {
-  "appVersion": "2.1.1",
+  "appVersion": "2.2.0",
   "rulesVersion": "2026.2",
   "releasedAt": "2026-12-14",
   "highlights": [
-    "Unified minimum Master Passphrase length to 8 characters everywhere across Android APK, iPhone PWA, and local desktop",
-    "Added optional 4–6 digit Quick Passcode (PIN) — choose Passphrase (8+ chars) or Passcode (4–6 digits) at setup, or enable/change/remove a Quick Passcode anytime in Vault & Share → Security & Backups",
-    "Council Round 3 verified (9.5/10 avg): Mortgage PMI 80%/78% drop-off, Today's Dollars 401(k) toggle, 1-tap monthly bill paid checkoffs, and full 16-table encrypted backup parity"
+    "Fixed Android & iPhone phone installation stalling by bundling real 192x192, 512x512, maskable, and 180x180 PNG icons + full offline asset caching",
+    "Triple-Layer Zero-Data-Loss Protection: OS persistent storage lock, self-healing encrypted mirror, rolling 5-point 1-tap Recovery Checkpoints, and portable cross-device .vlvault v2 backups (native Android Share + iPhone iCloud/Files)",
+    "Unified 8-character password minimum + default 4–6 digit Quick Passcode (PIN) with Show/Hide toggle",
+    "3-Seat UI & Ease-of-Use Council mobile overhaul: 1-field signup, welcoming empty-state onboarding, plain-English navigation, bottom-sheet modals, and compact 2x2 mobile KPI cards"
   ]
 }

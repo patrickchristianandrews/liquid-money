@@ -21,6 +21,8 @@ import {
   PiggyBank,
   Scale,
   Users,
+  Upload,
+  Plus,
 } from 'lucide-react';
 import { api } from '../api';
 import { fmtMoney, type OverviewResponse } from '../types';
@@ -51,15 +53,16 @@ export const OverviewView: React.FC<Props> = ({
   onRefresh,
 }) => {
   // Expandable dashboard state: compact vs expanded mode + per-panel collapse & wide-span expand
+  const isNarrowScreen = typeof window !== 'undefined' && window.innerWidth <= 640;
   const [dashboardMode, setDashboardMode] = useState<'compact' | 'expanded'>('compact');
   const [collapsed, setCollapsed] = useState<Record<PanelId, boolean>>({
     networth: false,
     accounts: false,
     categories: false,
-    stores: false,
-    insights: false,
-    isolated: false,
-    recurring: false,
+    stores: isNarrowScreen,
+    insights: isNarrowScreen,
+    isolated: isNarrowScreen,
+    recurring: isNarrowScreen,
   });
   const [widePanels, setWidePanels] = useState<Record<PanelId, boolean>>({
     networth: false,
@@ -120,6 +123,7 @@ export const OverviewView: React.FC<Props> = ({
   };
 
   const [clearingDemo, setClearingDemo] = useState(false);
+  const [loadingSample, setLoadingSample] = useState(false);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [blockPopup, setBlockPopup] = useState<
     | { kind: 'networth' }
@@ -148,6 +152,16 @@ export const OverviewView: React.FC<Props> = ({
     }
   };
 
+  const handleLoadSample = async () => {
+    setLoadingSample(true);
+    try {
+      await api('/connectors/demo/reset', { method: 'POST' });
+      onRefresh();
+    } finally {
+      setLoadingSample(false);
+    }
+  };
+
   const {
     netWorth,
     debt,
@@ -159,6 +173,8 @@ export const OverviewView: React.FC<Props> = ({
     billReminders,
     hasDemoData,
   } = data;
+
+  const isEmptyVault = netWorth.accounts.length === 0;
 
   const PanelControls: React.FC<{ id: PanelId }> = ({ id }) => (
     <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -185,46 +201,111 @@ export const OverviewView: React.FC<Props> = ({
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Financial Overview</h1>
+          <h1 className="page-title">Home</h1>
           <p className="page-subtitle">
-            Net worth, credit card debt, account-tagged spend, and automated insights — expand any
-            panel for deeper detail.
+            {isEmptyVault
+              ? 'Welcome to Liquid Money — everything stays private on your device.'
+              : 'Your net worth, cards, and everyday spending at a glance.'}
           </p>
         </div>
 
-        <div className="toolbar">
-          <div className="segmented" title="Switch between compact and expanded dashboard layouts">
-            <button
-              type="button"
-              className={dashboardMode === 'compact' ? 'active' : ''}
-              onClick={() => applyDashboardMode('compact')}
-            >
-              Compact
-            </button>
-            <button
-              type="button"
-              className={dashboardMode === 'expanded' ? 'active' : ''}
-              onClick={() => applyDashboardMode('expanded')}
-            >
-              Expanded View
+        {!isEmptyVault && (
+          <div className="toolbar">
+            <div className="segmented hide-mobile" title="Switch between compact and expanded dashboard layouts">
+              <button
+                type="button"
+                className={dashboardMode === 'compact' ? 'active' : ''}
+                onClick={() => applyDashboardMode('compact')}
+              >
+                Compact
+              </button>
+              <button
+                type="button"
+                className={dashboardMode === 'expanded' ? 'active' : ''}
+                onClick={() => applyDashboardMode('expanded')}
+              >
+                Expanded View
+              </button>
+            </div>
+
+            {insights.isolatedSummary.count > 0 && (
+              <button
+                type="button"
+                className={`btn btn-sm ${includeIsolated ? 'btn-primary' : ''}`}
+                onClick={() => onToggleIsolated(!includeIsolated)}
+                title="Show or hide 0% / payment-plan purchases inside everyday spending totals"
+              >
+                <CalendarClock size={14} />
+                {includeIsolated ? 'Payment Plans: Shown' : 'Payment Plans: Hidden'}
+              </button>
+            )}
+
+            <button type="button" className="btn btn-sm" onClick={onRefresh}>
+              <RefreshCw size={14} /> Refresh
             </button>
           </div>
-
-          <button
-            type="button"
-            className={`btn btn-sm ${includeIsolated ? 'btn-primary' : ''}`}
-            onClick={() => onToggleIsolated(!includeIsolated)}
-            title="Show or hide 0% / payment-plan purchases inside everyday spending totals"
-          >
-            <CalendarClock size={14} />
-            {includeIsolated ? '0% / Payment Plans: Shown' : '0% / Payment Plans: Hidden'}
-          </button>
-
-          <button type="button" className="btn btn-sm" onClick={onRefresh}>
-            <RefreshCw size={14} /> Refresh
-          </button>
-        </div>
+        )}
       </div>
+
+      {/* Friendly First-Time Empty State — No intimidating $0.00 charts */}
+      {isEmptyVault && (
+        <div
+          className="card"
+          style={{
+            marginBottom: 18,
+            padding: '24px 20px',
+            borderColor: 'rgba(16, 185, 129, 0.45)',
+            background: 'linear-gradient(180deg, rgba(16, 185, 129, 0.08), rgba(20, 28, 44, 0.96))',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+            <Sparkles size={20} color="#34d399" />
+            <h2 style={{ fontSize: 19, fontWeight: 700 }}>Welcome to Liquid Money!</h2>
+          </div>
+          <p style={{ fontSize: 13.5, color: 'var(--text-muted)', lineHeight: 1.55, marginBottom: 18, maxWidth: 620 }}>
+            Your private vault is locked and ready. Add your first bank statement or account in under
+            30 seconds — or load a sample profile to explore first.
+          </p>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+            <button
+              type="button"
+              className="btn btn-emerald"
+              onClick={() => onNavigate('connect')}
+            >
+              <Upload size={16} /> Upload Bank Statement (PDF / CSV)
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => onNavigate('connect')}
+            >
+              <Plus size={16} /> Add Account Manually
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={loadingSample}
+              onClick={handleLoadSample}
+            >
+              <Sparkles size={15} /> {loadingSample ? 'Loading Sample...' : 'Preview Sample Data'}
+            </button>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate('cashflow')}>
+              <Scale size={14} color="#10b981" /> Set Up Paychecks &amp; Bills
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate('mortgage')}>
+              <Home size={14} color="#6366f1" /> Track Mortgage
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate('retirement')}>
+              <PiggyBank size={14} color="#06b6d4" /> Track 401(k)
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate('family')}>
+              <Users size={14} color="#a855f7" /> Add Partner / Family
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Sample Data Banner — 1-Click Clear to Start Setting Up Your Real Finances */}
       {hasDemoData && (
@@ -273,64 +354,124 @@ export const OverviewView: React.FC<Props> = ({
         </div>
       )}
 
-      {/* v2.0 Money Hub — 1-Tap Quick Access for Phone & Desktop */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 165px), 1fr))',
-          gap: 10,
-          marginBottom: 16,
-        }}
-      >
-        <button
-          type="button"
-          className="card clickable-block"
-          style={{ textAlign: 'left', padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}
-          onClick={() => onNavigate('cashflow')}
-        >
-          <Scale size={18} color="#10b981" style={{ flexShrink: 0 }} />
-          <div>
-            <div style={{ fontWeight: 700, fontSize: 13 }}>Paychecks &amp; Bills</div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Spend vs. Incoming</div>
+      {!isEmptyVault && (
+        <>
+          {/* Primary 2x2 KPI Strip — Front & Center Above the Fold */}
+          <div className="kpi-grid">
+            <div className="kpi-card clickable-block" onClick={() => setBlockPopup({ kind: 'networth' })}>
+              <div className="kpi-label">
+                <span>Net Worth</span>
+                <TrendingUp size={15} color="#10b981" />
+              </div>
+              <div className="kpi-value mono" style={{ color: netWorth.netWorth >= 0 ? '#34d399' : '#fda4af' }}>
+                {fmtMoney(netWorth.netWorth)}
+              </div>
+              <div className="kpi-sub">
+                Assets {fmtMoney(netWorth.totalAssets)} − Debt {fmtMoney(netWorth.totalLiabilities)}
+              </div>
+            </div>
+
+            <div className="kpi-card clickable-block" onClick={() => setBlockPopup({ kind: 'debt' })}>
+              <div className="kpi-label">
+                <span>Credit Card Debt</span>
+                <CreditCard size={15} color="#f59e0b" />
+              </div>
+              <div className="kpi-value mono" style={{ color: '#fbbf24' }}>
+                {fmtMoney(netWorth.creditCardDebt)}
+              </div>
+              <div className="kpi-sub">
+                {debt.overallUtilization}% of {fmtMoney(debt.totalCreditLimit)} limit
+              </div>
+            </div>
+
+            <div className="kpi-card clickable-block" onClick={() => setBlockPopup({ kind: 'spend' })}>
+              <div className="kpi-label">
+                <span>Everyday Spend</span>
+                <Wallet size={15} color="#818cf8" />
+              </div>
+              <div className="kpi-value mono">{fmtMoney(insights.totalSpending)}</div>
+              <div className="kpi-sub">
+                Spent {fmtMoney(insights.totalDebits)}
+                {insights.totalCredits > 0 && (
+                  <>
+                    {' '}· <span style={{ color: '#34d399' }}>Refunds +{fmtMoney(insights.totalCredits)}</span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="kpi-card clickable-block" onClick={() => setBlockPopup({ kind: 'isolated' })}>
+              <div className="kpi-label">
+                <span>Payment Plans</span>
+                <CalendarClock size={15} color="#c084fc" />
+              </div>
+              <div className="kpi-value mono" style={{ color: '#d8b4fe' }}>
+                {fmtMoney(insights.isolatedSummary.total)}
+              </div>
+              <div className="kpi-sub">
+                {insights.isolatedSummary.count} active plan{insights.isolatedSummary.count === 1 ? '' : 's'}
+              </div>
+            </div>
           </div>
-        </button>
-        <button
-          type="button"
-          className="card clickable-block"
-          style={{ textAlign: 'left', padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}
-          onClick={() => onNavigate('mortgage')}
-        >
-          <Home size={18} color="#6366f1" style={{ flexShrink: 0 }} />
-          <div>
-            <div style={{ fontWeight: 700, fontSize: 13 }}>Mortgage &amp; Home</div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>P&amp;I, Escrow &amp; Payoff</div>
+
+          {/* Money Hub — 1-Tap Quick Access */}
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 155px), 1fr))',
+              gap: 10,
+              marginBottom: 16,
+            }}
+          >
+            <button
+              type="button"
+              className="card clickable-block"
+              style={{ textAlign: 'left', padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}
+              onClick={() => onNavigate('cashflow')}
+            >
+              <Scale size={18} color="#10b981" style={{ flexShrink: 0 }} />
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 13 }}>Paychecks &amp; Bills</div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Spend vs. Incoming</div>
+              </div>
+            </button>
+            <button
+              type="button"
+              className="card clickable-block"
+              style={{ textAlign: 'left', padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}
+              onClick={() => onNavigate('mortgage')}
+            >
+              <Home size={18} color="#6366f1" style={{ flexShrink: 0 }} />
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 13 }}>Mortgage &amp; Home</div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>P&amp;I, Escrow &amp; Payoff</div>
+              </div>
+            </button>
+            <button
+              type="button"
+              className="card clickable-block"
+              style={{ textAlign: 'left', padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}
+              onClick={() => onNavigate('retirement')}
+            >
+              <PiggyBank size={18} color="#06b6d4" style={{ flexShrink: 0 }} />
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 13 }}>401(k) &amp; Savings</div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Match &amp; 2026 Limits</div>
+              </div>
+            </button>
+            <button
+              type="button"
+              className="card clickable-block"
+              style={{ textAlign: 'left', padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}
+              onClick={() => onNavigate('family')}
+            >
+              <Users size={18} color="#a855f7" style={{ flexShrink: 0 }} />
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 13 }}>Family / Partner</div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Private or Joint Vault</div>
+              </div>
+            </button>
           </div>
-        </button>
-        <button
-          type="button"
-          className="card clickable-block"
-          style={{ textAlign: 'left', padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}
-          onClick={() => onNavigate('retirement')}
-        >
-          <PiggyBank size={18} color="#06b6d4" style={{ flexShrink: 0 }} />
-          <div>
-            <div style={{ fontWeight: 700, fontSize: 13 }}>401(k) &amp; Savings</div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Match &amp; 2026 Limits</div>
-          </div>
-        </button>
-        <button
-          type="button"
-          className="card clickable-block"
-          style={{ textAlign: 'left', padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}
-          onClick={() => onNavigate('family')}
-        >
-          <Users size={18} color="#a855f7" style={{ flexShrink: 0 }} />
-          <div>
-            <div style={{ fontWeight: 700, fontSize: 13 }}>Family / Partner</div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Private or Joint Vault</div>
-          </div>
-        </button>
-      </div>
 
       {/* Active Custom Spending Cycle Bar — Projected Income, Cycle Spend & Spend Left (/day) */}
       {cycleAnalytics && (() => {
@@ -381,7 +522,7 @@ export const OverviewView: React.FC<Props> = ({
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 140px), 1fr))',
                 gap: 10,
               }}
             >
@@ -390,17 +531,17 @@ export const OverviewView: React.FC<Props> = ({
                 onClick={() => setBlockPopup({ kind: 'cycle', metric: 'income' })}
                 style={{ padding: '9px 12px', borderRadius: 9, background: 'var(--bg-subtle)', border: '1px solid transparent' }}
               >
-                <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Projected Cycle Income</div>
+                <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Projected Income</div>
                 <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6, marginTop: 2 }}>
-                  <strong className="mono" style={{ fontSize: 16, color: '#34d399' }}>
+                  <strong className="mono" style={{ fontSize: 15.5, color: '#34d399' }}>
                     {fmtMoney(projInc)}
                   </strong>
-                  <span className="mono" style={{ fontSize: 12, color: '#34d399' }}>
-                    {fmtMoney(projIncDay)}/day
+                  <span className="mono" style={{ fontSize: 11.5, color: '#34d399' }}>
+                    {fmtMoney(projIncDay)}/d
                   </span>
                 </div>
                 <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
-                  Logged: {fmtMoney(cp.income)} · Click for details
+                  Logged: {fmtMoney(cp.income)}
                 </div>
               </div>
 
@@ -409,17 +550,17 @@ export const OverviewView: React.FC<Props> = ({
                 onClick={() => setBlockPopup({ kind: 'cycle', metric: 'spend' })}
                 style={{ padding: '9px 12px', borderRadius: 9, background: 'var(--bg-subtle)', border: '1px solid transparent' }}
               >
-                <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Projected Cycle Spend</div>
+                <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Projected Spend</div>
                 <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6, marginTop: 2 }}>
-                  <strong className="mono" style={{ fontSize: 16, color: overPace ? '#fda4af' : '#fbbf24' }}>
+                  <strong className="mono" style={{ fontSize: 15.5, color: overPace ? '#fda4af' : '#fbbf24' }}>
                     {fmtMoney(cp.projectedEndOfCycleSpend)}
                   </strong>
-                  <span className="mono" style={{ fontSize: 12, color: overPace ? '#fda4af' : '#34d399' }}>
-                    {fmtMoney(cp.dailyBurnRate)}/day
+                  <span className="mono" style={{ fontSize: 11.5, color: overPace ? '#fda4af' : '#34d399' }}>
+                    {fmtMoney(cp.dailyBurnRate)}/d
                   </span>
                 </div>
                 <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
-                  Spent so far: {fmtMoney(cp.netSpend)} · Click for details
+                  Spent so far: {fmtMoney(cp.netSpend)}
                 </div>
               </div>
 
@@ -561,60 +702,6 @@ export const OverviewView: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Top KPI Strip — Click Any Block for Details Popup */}
-      <div className="kpi-grid">
-        <div className="kpi-card clickable-block" onClick={() => setBlockPopup({ kind: 'networth' })}>
-          <div className="kpi-label">
-            <span>Net Worth</span>
-            <TrendingUp size={15} color="#10b981" />
-          </div>
-          <div className="kpi-value mono" style={{ color: netWorth.netWorth >= 0 ? '#34d399' : '#fda4af' }}>
-            {fmtMoney(netWorth.netWorth)}
-          </div>
-          <div className="kpi-sub">
-            Assets {fmtMoney(netWorth.totalAssets)} − Debt {fmtMoney(netWorth.totalLiabilities)} · Click for details
-          </div>
-        </div>
-
-        <div className="kpi-card clickable-block" onClick={() => setBlockPopup({ kind: 'debt' })}>
-          <div className="kpi-label">
-            <span>Credit Card Debt</span>
-            <CreditCard size={15} color="#f59e0b" />
-          </div>
-          <div className="kpi-value mono" style={{ color: '#fbbf24' }}>
-            {fmtMoney(netWorth.creditCardDebt)}
-          </div>
-          <div className="kpi-sub">
-            {debt.overallUtilization}% of {fmtMoney(debt.totalCreditLimit)} limit · Click for cards
-          </div>
-        </div>
-
-        <div className="kpi-card clickable-block" onClick={() => setBlockPopup({ kind: 'spend' })}>
-          <div className="kpi-label">
-            <span>Net Everyday Spend</span>
-            <Wallet size={15} color="#818cf8" />
-          </div>
-          <div className="kpi-value mono">{fmtMoney(insights.totalSpending)}</div>
-          <div className="kpi-sub">
-            Debits {fmtMoney(insights.totalDebits)} ·{' '}
-            <span style={{ color: '#34d399' }}>Credits +{fmtMoney(insights.totalCredits)}</span> · Click for details
-          </div>
-        </div>
-
-        <div className="kpi-card clickable-block" onClick={() => setBlockPopup({ kind: 'isolated' })}>
-          <div className="kpi-label">
-            <span>Isolated / Planned Plans</span>
-            <CalendarClock size={15} color="#c084fc" />
-          </div>
-          <div className="kpi-value mono" style={{ color: '#d8b4fe' }}>
-            {fmtMoney(insights.isolatedSummary.total)}
-          </div>
-          <div className="kpi-sub">
-            {insights.isolatedSummary.count} isolated purchase(s) · Click for details
-          </div>
-        </div>
-      </div>
-
       {/* Expandable Modular Dashboard Grid */}
       <div className="dashboard-grid">
         {/* 1. Net Worth Trend */}
@@ -684,11 +771,11 @@ export const OverviewView: React.FC<Props> = ({
           )}
         </section>
 
-        {/* 2. Spending by Credit Card / Account (Credits vs Debits) */}
+        {/* 2. Spending by Card & Account */}
         <section className={`card ${widePanels.accounts ? 'card-expanded-span' : ''}`}>
           <div className="card-header">
             <div className="card-title">
-              <CreditCard size={16} color="#6366f1" /> Spend & Credits by Card / Account
+              <CreditCard size={16} color="#6366f1" /> Spending by Card &amp; Account
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <button
@@ -696,7 +783,7 @@ export const OverviewView: React.FC<Props> = ({
                 className="btn btn-ghost btn-sm"
                 onClick={() => onNavigate('transactions')}
               >
-                Ledger
+                All Activity
               </button>
               <PanelControls id="accounts" />
             </div>
@@ -719,15 +806,18 @@ export const OverviewView: React.FC<Props> = ({
                         display: 'flex',
                         justifyContent: 'space-between',
                         alignItems: 'center',
+                        gap: 8,
                         marginBottom: 4,
                         fontSize: 13,
                       }}
                     >
-                      <span className="account-tag">
+                      <span className="account-tag" style={{ minWidth: 0 }}>
                         <span className="account-dot" style={{ background: a.color }} />
-                        {a.accountName} {a.mask ? `••${a.mask}` : ''}
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {a.accountName} {a.mask ? `••${a.mask}` : ''}
+                        </span>
                       </span>
-                      <span className="mono" style={{ fontWeight: 600 }}>
+                      <span className="mono" style={{ fontWeight: 600, flexShrink: 0 }}>
                         {fmtMoney(a.net)}
                         {a.credits > 0 && (
                           <span style={{ color: '#34d399', fontSize: 11.5, marginLeft: 8 }}>
@@ -749,11 +839,11 @@ export const OverviewView: React.FC<Props> = ({
           )}
         </section>
 
-        {/* 3. True Spending Categories (Amazon Item-Unpacked) */}
+        {/* 3. Spending by Category */}
         <section className={`card ${widePanels.categories ? 'card-expanded-span' : ''}`}>
           <div className="card-header">
             <div className="card-title">
-              <Package size={16} color="#f59e0b" /> True Categories (Amazon-Unpacked)
+              <Package size={16} color="#f59e0b" /> Spending by Category
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <button
@@ -761,7 +851,7 @@ export const OverviewView: React.FC<Props> = ({
                 className="btn btn-ghost btn-sm"
                 onClick={() => onNavigate('amazon')}
               >
-                Amazon Items
+                Receipts
               </button>
               <PanelControls id="categories" />
             </div>
@@ -870,8 +960,8 @@ export const OverviewView: React.FC<Props> = ({
           <section className={`card ${widePanels.isolated ? 'card-expanded-span' : ''}`}>
             <div className="card-header">
               <div className="card-title">
-                <CalendarClock size={16} color="#c084fc" /> Isolated Planned Purchases & Payment Plans
-                <span className="pill pill-isolated">{insights.isolatedSummary.count} isolated</span>
+                <CalendarClock size={16} color="#c084fc" /> Payment Plans &amp; Planned Purchases
+                <span className="pill pill-isolated">{insights.isolatedSummary.count} active</span>
               </div>
               <PanelControls id="isolated" />
             </div>
@@ -1076,6 +1166,8 @@ export const OverviewView: React.FC<Props> = ({
           )}
         </section>
       </div>
+        </>
+      )}
 
       {/* CLICKABLE BLOCK DETAIL POPUP MODAL */}
       {blockPopup && (

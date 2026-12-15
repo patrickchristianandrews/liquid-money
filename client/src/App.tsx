@@ -392,10 +392,10 @@ export default function App() {
   }
 
   const pillars: Array<{ id: Pillar; label: string; icon: React.ReactNode; badge?: string }> = [
-    { id: 'overview', label: 'Overview', icon: <LayoutDashboard size={17} /> },
+    { id: 'overview', label: 'Home', icon: <LayoutDashboard size={17} /> },
     {
       id: 'transactions',
-      label: 'Transactions',
+      label: 'Spending',
       icon: <Receipt size={17} />,
       badge:
         overview && overview.insights.isolatedSummary.count > 0
@@ -403,9 +403,9 @@ export default function App() {
           : undefined,
     },
     { id: 'receipts', label: 'Receipts', icon: <Package size={17} /> },
-    { id: 'budgets', label: 'Budgets & Plans', icon: <PiggyBank size={17} /> },
-    { id: 'credit', label: 'Credit & Wealth', icon: <CreditCard size={17} /> },
-    { id: 'vault', label: 'Vault & Share', icon: <ShieldCheck size={17} /> },
+    { id: 'budgets', label: 'Budget & Bills', icon: <PiggyBank size={17} /> },
+    { id: 'credit', label: 'Wealth & Debt', icon: <CreditCard size={17} /> },
+    { id: 'vault', label: 'Banks & Vault', icon: <ShieldCheck size={17} /> },
   ];
 
   const triggerQuickInstall = async () => {
@@ -446,7 +446,7 @@ export default function App() {
               setVaultSub('connect');
             }}
           >
-            Connect Banks
+            Add Banks
           </button>
           <button
             type="button"
@@ -583,28 +583,28 @@ export default function App() {
                         className={txSub === 'ledger' ? 'active' : ''}
                         onClick={() => setTxSub('ledger')}
                       >
-                        Ledger
+                        All Activity
                       </button>
                       <button
                         type="button"
                         className={txSub === 'stores' ? 'active' : ''}
                         onClick={() => setTxSub('stores')}
                       >
-                        By Store Name
+                        By Store
                       </button>
                       <button
                         type="button"
                         className={txSub === 'fuzzy' ? 'active' : ''}
                         onClick={() => setTxSub('fuzzy')}
                       >
-                        Fuzzy Cleanup
+                        Fix Store Names
                       </button>
                       <button
                         type="button"
                         className={txSub === 'tax' ? 'active' : ''}
                         onClick={() => setTxSub('tax')}
                       >
-                        Tax &amp; Cash Tips
+                        Tax &amp; Tips
                       </button>
                     </div>
                   </div>
@@ -661,7 +661,7 @@ export default function App() {
                         className={budgetSub === 'budgets' ? 'active' : ''}
                         onClick={() => setBudgetSub('budgets')}
                       >
-                        Budgets &amp; Sinking Funds
+                        Budgets &amp; Goals
                       </button>
                     </div>
                   </div>
@@ -715,7 +715,7 @@ export default function App() {
                         className={creditSub === 'advisor' ? 'active' : ''}
                         onClick={() => setCreditSub('advisor')}
                       >
-                        BT &amp; Plan Advisor
+                        Payoff &amp; 0% Advisor
                       </button>
                       <button
                         type="button"
@@ -773,7 +773,7 @@ export default function App() {
                         className={vaultSub === 'connect' ? 'active' : ''}
                         onClick={() => setVaultSub('connect')}
                       >
-                        Connect Accounts
+                        Add Banks
                       </button>
                       <button
                         type="button"
@@ -819,7 +819,12 @@ export default function App() {
                       onDataChanged={loadOverview}
                     />
                   )}
-                  {vaultSub === 'share' && <ShareInstallView />}
+                  {vaultSub === 'share' && (
+                    <ShareInstallView
+                      externalPrompt={installPrompt}
+                      onExternalInstall={triggerQuickInstall}
+                    />
+                  )}
                 </div>
               )}
             </ViewErrorBoundary>
@@ -831,11 +836,11 @@ export default function App() {
       <nav className="mobile-nav">
         <button type="button" className={pillar === 'overview' ? 'active' : ''} onClick={() => setPillar('overview')}>
           <LayoutDashboard size={19} />
-          <span>Overview</span>
+          <span>Home</span>
         </button>
         <button type="button" className={pillar === 'transactions' ? 'active' : ''} onClick={() => setPillar('transactions')}>
           <Receipt size={19} />
-          <span>Ledger</span>
+          <span>Spending</span>
         </button>
         <button type="button" className={pillar === 'receipts' ? 'active' : ''} onClick={() => setPillar('receipts')}>
           <Package size={19} />
@@ -843,7 +848,7 @@ export default function App() {
         </button>
         <button type="button" className={pillar === 'budgets' ? 'active' : ''} onClick={() => setPillar('budgets')}>
           <PiggyBank size={19} />
-          <span>Cashflow</span>
+          <span>Budget</span>
         </button>
         <button type="button" className={pillar === 'credit' ? 'active' : ''} onClick={() => setPillar('credit')}>
           <CreditCard size={19} />

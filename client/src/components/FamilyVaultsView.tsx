@@ -62,8 +62,7 @@ export const FamilyVaultsView: React.FC<Props> = ({
 }) => {
   const [role, setRole] = useState('partner');
   const [displayName, setDisplayName] = useState('');
-  const [username, setUsername] = useState('');
-  const [usernameEdited, setUsernameEdited] = useState(false);
+  const [createKeyType, setCreateKeyType] = useState<'passcode' | 'passphrase'>('passcode');
   const [passphrase, setPassphrase] = useState('');
   const [confirm, setConfirm] = useState('');
   const [startMode, setStartMode] = useState<'blank' | 'demo'>('blank');
@@ -76,34 +75,43 @@ export const FamilyVaultsView: React.FC<Props> = ({
   const allVaults = auth.vaults || [];
   const appUrl = `${window.location.origin}${window.location.pathname}`;
 
-  const handleNameChange = (val: string) => {
-    setDisplayName(val);
-    if (!usernameEdited) {
-      setUsername(slugifyUsername(val));
-    }
-  };
-
   const handleCreateVault = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setNotice(null);
 
-    const cleanUser = slugifyUsername(username || displayName);
-    if (cleanUser.length < 3) {
-      setError('Username must be at least 3 letters or numbers (e.g., sarah or household).');
+    if (displayName.trim().length < 2) {
+      setError('Please enter a name for this vault (at least 2 letters).');
       return;
     }
-    if (allVaults.some((v) => v.username.toLowerCase() === cleanUser)) {
-      setError(`A vault named "@${cleanUser}" already exists on this device — pick a different username.`);
-      return;
+    const baseSlug = slugifyUsername(displayName) || 'vault';
+    const paddedSlug = baseSlug.length >= 3 ? baseSlug : `${baseSlug}_vault`;
+    const taken = new Set(allVaults.map((v) => v.username.toLowerCase()));
+    let cleanUser = paddedSlug;
+    if (taken.has(cleanUser)) {
+      let i = 2;
+      while (taken.has(`${paddedSlug.slice(0, 18)}_${i}`)) i++;
+      cleanUser = `${paddedSlug.slice(0, 18)}_${i}`;
     }
-    if (passphrase.length < 8) {
-      setError('Passphrase must be at least 8 characters.');
-      return;
-    }
-    if (passphrase !== confirm) {
-      setError('Passphrases do not match.');
-      return;
+
+    if (createKeyType === 'passcode') {
+      if (!/^\d{4,6}$/.test(passphrase.trim())) {
+        setError('Passcode must be 4 to 6 digits (numbers only).');
+        return;
+      }
+      if (passphrase.trim() !== confirm.trim()) {
+        setError('Passcodes do not match.');
+        return;
+      }
+    } else {
+      if (passphrase.length < 8) {
+        setError('Password must be at least 8 characters.');
+        return;
+      }
+      if (passphrase !== confirm) {
+        setError('Passwords do not match.');
+        return;
+      }
     }
 
     setBusy(true);
@@ -125,17 +133,17 @@ export const FamilyVaultsView: React.FC<Props> = ({
         body: JSON.stringify({
           username: cleanUser,
           displayName: label,
-          passphrase,
+          passphrase: createKeyType === 'passcode' ? passphrase.trim() : passphrase,
+          passcode: createKeyType === 'passcode' ? passphrase.trim() : undefined,
+          usePasscodeOnly: createKeyType === 'passcode',
           loadDemo: startMode === 'demo',
         }),
       });
       setCsrfToken(res.csrfToken);
       setDisplayName('');
-      setUsername('');
-      setUsernameEdited(false);
       setPassphrase('');
       setConfirm('');
-      setNotice(`Created and switched into "${label}" (@${cleanUser})!`);
+      setNotice(`Created and switched into "${label}"!`);
       onVaultCreatedAndSwitched();
     } catch (err) {
       setError((err as Error).message || 'Could not create vault.');
@@ -173,7 +181,7 @@ export const FamilyVaultsView: React.FC<Props> = ({
       a.href = url;
       a.download = `liquid-money-${currentUser || 'shared'}-${new Date().toISOString().slice(0, 10)}.vlvault`;
       a.click();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
       setNotice(
         'Exported encrypted .vlvault snapshot! Send it via AirDrop, text, or email — only someone with this vault’s passphrase can open it.'
       );
@@ -234,7 +242,18 @@ export const FamilyVaultsView: React.FC<Props> = ({
                       <CheckCircle2 size={11} /> Active
                     </span>
                   ) : (
-                    <button type="button" className="btn btn-sm" onClick={onLock}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        try {
+                          sessionStorage.setItem('lm_preferred_vault', v.username);
+                        } catch {
+                          // ignore
+                        }
+                        onLock();
+                      }}
+                    >
                       Switch →
                     </button>
                   )}
@@ -270,52 +289,91 @@ export const FamilyVaultsView: React.FC<Props> = ({
               <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{selectedRole.desc}</span>
             </div>
 
-            <div className="form-grid">
-              <div className="field">
-                <label>2. Name / Label</label>
-                <input
-                  className="input"
-                  placeholder={role === 'shared' ? 'e.g., Our Household' : 'e.g., Sarah'}
-                  value={displayName}
-                  onChange={(e) => handleNameChange(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="field">
-                <label>Vault Username</label>
-                <input
-                  className="input mono"
-                  placeholder="e.g., sarah or household"
-                  value={username}
-                  onChange={(e) => {
-                    setUsernameEdited(true);
-                    setUsername(e.target.value);
+            <div className="field">
+              <label>2. Name / Label</label>
+              <input
+                className="input"
+                placeholder={role === 'shared' ? 'e.g., Our Household' : 'e.g., Sarah'}
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="field">
+              <label>3. Lock Method</label>
+              <div className="segmented" style={{ width: '100%' }}>
+                <button
+                  type="button"
+                  style={{ flex: 1 }}
+                  className={createKeyType === 'passcode' ? 'active' : ''}
+                  onClick={() => {
+                    setCreateKeyType('passcode');
+                    setPassphrase('');
+                    setConfirm('');
                   }}
-                  required
-                />
+                >
+                  Passcode (4–6 digits)
+                </button>
+                <button
+                  type="button"
+                  style={{ flex: 1 }}
+                  className={createKeyType === 'passphrase' ? 'active' : ''}
+                  onClick={() => {
+                    setCreateKeyType('passphrase');
+                    setPassphrase('');
+                    setConfirm('');
+                  }}
+                >
+                  Password (8+ chars)
+                </button>
               </div>
             </div>
 
             <div className="form-grid">
               <div className="field">
-                <label>3. Passphrase (8+ characters)</label>
+                <label>{createKeyType === 'passcode' ? 'Passcode (4–6 digits)' : 'Password (8+ characters)'}</label>
                 <input
                   type="password"
-                  className="input"
-                  placeholder={role === 'shared' ? 'Shared household passphrase' : 'Their private passphrase'}
+                  inputMode={createKeyType === 'passcode' ? 'numeric' : undefined}
+                  pattern={createKeyType === 'passcode' ? '[0-9]*' : undefined}
+                  maxLength={createKeyType === 'passcode' ? 6 : undefined}
+                  className={`input ${createKeyType === 'passcode' ? 'mono' : ''}`}
+                  placeholder={
+                    createKeyType === 'passcode'
+                      ? '4 to 6 digits'
+                      : role === 'shared'
+                        ? 'Shared household password'
+                        : 'Their private password'
+                  }
                   value={passphrase}
-                  onChange={(e) => setPassphrase(e.target.value)}
+                  onChange={(e) =>
+                    setPassphrase(
+                      createKeyType === 'passcode'
+                        ? e.target.value.replace(/\D/g, '').slice(0, 6)
+                        : e.target.value
+                    )
+                  }
                   required
                 />
               </div>
               <div className="field">
-                <label>Confirm Passphrase</label>
+                <label>{createKeyType === 'passcode' ? 'Confirm Passcode' : 'Confirm Password'}</label>
                 <input
                   type="password"
-                  className="input"
-                  placeholder="Repeat passphrase"
+                  inputMode={createKeyType === 'passcode' ? 'numeric' : undefined}
+                  pattern={createKeyType === 'passcode' ? '[0-9]*' : undefined}
+                  maxLength={createKeyType === 'passcode' ? 6 : undefined}
+                  className={`input ${createKeyType === 'passcode' ? 'mono' : ''}`}
+                  placeholder={createKeyType === 'passcode' ? 'Repeat passcode' : 'Repeat password'}
                   value={confirm}
-                  onChange={(e) => setConfirm(e.target.value)}
+                  onChange={(e) =>
+                    setConfirm(
+                      createKeyType === 'passcode'
+                        ? e.target.value.replace(/\D/g, '').slice(0, 6)
+                        : e.target.value
+                    )
+                  }
                   required
                 />
               </div>

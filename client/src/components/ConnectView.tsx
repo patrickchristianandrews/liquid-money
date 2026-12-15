@@ -245,6 +245,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
   const [showClearModal, setShowClearModal] = useState(false);
 
   // Unified Account + Statement Upload state (ALL IN ONE PLACE!)
+  const [entryMode, setEntryMode] = useState<'statement' | 'manual'>('statement');
   const [selectedBankName, setSelectedBankName] = useState<string>('Chase');
   const [targetAccountId, setTargetAccountId] = useState<string>(accounts[0]?.id || '__new__');
   const [acctName, setAcctName] = useState('Chase Credit Card');
@@ -261,6 +262,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
   const [invertSign, setInvertSign] = useState(true);
   const [pdfReading, setPdfReading] = useState(false);
   const [showRawPreview, setShowRawPreview] = useState(false);
+  const [showAdvancedImport, setShowAdvancedImport] = useState(false);
   const [uploadSummary, setUploadSummary] = useState<{
     fileCount: number;
     txCount: number;
@@ -285,7 +287,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
   const [plaidSecret, setPlaidSecret] = useState('');
 
   const selectedBank = BANK_OPTIONS.find((b) => b.name === selectedBankName) || BANK_OPTIONS[0];
-  const isCreatingNew = targetAccountId === '__new__' || accounts.length === 0;
+  const isCreatingNew = entryMode === 'manual' || targetAccountId === '__new__' || accounts.length === 0;
 
   const load = useCallback(async () => {
     const res = await api<ConnectorStatus>('/connectors/status');
@@ -329,12 +331,15 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
         ? ''
         : [bank.name, typeLabel].filter(Boolean).join(' ')
     );
-    // Auto-select matching existing account if found
-    const match = accounts.find(
-      (a) =>
-        a.institution.toLowerCase().includes(bank.name.toLowerCase()) ||
-        a.name.toLowerCase().includes(bank.name.toLowerCase())
-    );
+    // Auto-select matching existing account when in statement upload mode
+    const match =
+      entryMode === 'statement'
+        ? accounts.find(
+            (a) =>
+              a.institution.toLowerCase().includes(bank.name.toLowerCase()) ||
+              a.name.toLowerCase().includes(bank.name.toLowerCase())
+          )
+        : undefined;
     if (match) {
       setTargetAccountId(match.id);
     } else {
@@ -504,7 +509,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
         setTargetAccountId(res.id);
       }
 
-      if (stmtContent.trim()) {
+      if (entryMode === 'statement' && stmtContent.trim()) {
         const imp = await api<{ imported: number; skippedDuplicates: number }>(
           '/connectors/statement/import',
           {
@@ -752,8 +757,8 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
             Create an account and upload PDF or CSV bank statements in one simple step — 100% private on your device.
           </p>
         </div>
-        <div className="toolbar">
-          {totalLiveConnections > 0 && (
+        {totalLiveConnections > 0 && (
+          <div className="toolbar">
             <button
               type="button"
               className="btn btn-emerald btn-sm"
@@ -762,37 +767,48 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
             >
               <RefreshCw size={14} /> Refresh Banks ({totalLiveConnections})
             </button>
-          )}
-          <button
-            type="button"
-            className="btn btn-danger btn-sm"
-            disabled={busy}
-            onClick={() => setShowClearModal(true)}
-          >
-            <Trash2 size={14} /> Clear Data
-          </button>
-          <button type="button" className="btn btn-sm" disabled={busy} onClick={handleDemoReset}>
-            <Sparkles size={14} /> Sample Data
-          </button>
-        </div>
+          </div>
+        )}
       </div>
 
       {notice && <div className="alert-banner alert-success">{notice}</div>}
       {error && <div className="alert-banner alert-error">{error}</div>}
 
       {/* =====================================================================
-          MAIN ALL-IN-ONE CARD: Pick Bank -> Drop PDF/CSV -> Pick/Create Account -> 1 Click!
+          MAIN ALL-IN-ONE CARD: Choose Upload Statement vs Add Account Manually
          ===================================================================== */}
       <form
         onSubmit={handleUnifiedSubmit}
         className="card"
         style={{ marginBottom: 16, borderColor: 'rgba(16, 185, 129, 0.4)' }}
       >
-        <div className="card-header" style={{ marginBottom: 14 }}>
+        <div className="card-header" style={{ marginBottom: 12 }}>
           <div className="card-title">
-            <Upload size={16} color="#10b981" /> Set Up Account &amp; Import Statements (All in One Place)
+            <Upload size={16} color="#10b981" /> Add Bank, Card, or Statement
           </div>
-          <span className="pill pill-credit">$0 Free · PDF &amp; CSV</span>
+          <span className="pill pill-credit">$0 Free · 100% Private</span>
+        </div>
+
+        <div className="segmented" style={{ width: '100%', marginBottom: 16 }}>
+          <button
+            type="button"
+            style={{ flex: 1 }}
+            className={entryMode === 'statement' ? 'active' : ''}
+            onClick={() => setEntryMode('statement')}
+          >
+            Upload Statement (PDF / CSV)
+          </button>
+          <button
+            type="button"
+            style={{ flex: 1 }}
+            className={entryMode === 'manual' ? 'active' : ''}
+            onClick={() => {
+              setEntryMode('manual');
+              setTargetAccountId('__new__');
+            }}
+          >
+            Add Account Manually
+          </button>
         </div>
 
         {/* STEP 1: Bank / Wallet Dropdown + Direct Download Link */}
@@ -813,7 +829,7 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
                 </option>
               ))}
             </select>
-            {selectedBank.portalUrl && (
+            {entryMode === 'statement' && selectedBank.portalUrl && (
               <a
                 href={selectedBank.portalUrl}
                 target="_blank"
@@ -825,125 +841,164 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
               </a>
             )}
           </div>
-          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 6 }}>
-            {selectedBank.steps}
-          </div>
+          {entryMode === 'statement' && (
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 6 }}>
+              {selectedBank.steps}
+            </div>
+          )}
         </div>
 
-        {/* STEP 2: Upload PDF / CSV / OFX Statements (Optional — Multi-File, Reads All Pages!) */}
-        <div
-          style={{
-            padding: 14,
-            borderRadius: 11,
-            background: 'var(--bg-subtle)',
-            border: uploadSummary
-              ? '1px solid rgba(16, 185, 129, 0.5)'
-              : '1px dashed var(--border)',
-            marginBottom: 16,
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-            <div style={{ fontSize: 12.5, fontWeight: 700, color: '#38bdf8', display: 'flex', alignItems: 'center', gap: 6 }}>
-              <FileText size={14} /> Step 2 — Upload Statement Files (Optional · PDF, CSV, OFX · Multiple Allowed)
-            </div>
-            {hasFile && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={clearUploadedFiles}>
-                <X size={13} /> Clear File
-              </button>
-            )}
-          </div>
-
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
-            <input
-              type="file"
-              accept=".pdf,.csv,.ofx,.qfx,.txt,application/pdf"
-              multiple
-              disabled={pdfReading}
-              onChange={handleStatementFile}
-              style={{ fontSize: 13 }}
-            />
-            {pdfReading && (
-              <span style={{ fontSize: 12.5, color: '#38bdf8', fontWeight: 600 }}>
-                Reading all pages privately on your device...
-              </span>
-            )}
-          </div>
-
-          {uploadSummary && (
-            <div style={{ marginTop: 10, fontSize: 12.5, lineHeight: 1.5 }}>
-              <div style={{ color: '#34d399', fontWeight: 600 }}>
-                <CheckCircle2 size={13} style={{ verticalAlign: '-2px', marginRight: 5 }} />
-                Ready to import {uploadSummary.txCount} transaction(s) from {uploadSummary.fileCount} file(s)!
+        {/* STEP 2: Upload PDF / CSV / OFX Statements (Tap-friendly Dropzone!) */}
+        {entryMode === 'statement' && (
+          <div
+            style={{
+              padding: 14,
+              borderRadius: 11,
+              background: 'var(--bg-subtle)',
+              border: uploadSummary
+                ? '1px solid rgba(16, 185, 129, 0.5)'
+                : '1px dashed var(--border-strong)',
+              marginBottom: 16,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+              <div style={{ fontSize: 12.5, fontWeight: 700, color: '#38bdf8', display: 'flex', alignItems: 'center', gap: 6 }}>
+                <FileText size={14} /> Step 2 — Choose Statement Files (PDF, CSV, or OFX)
               </div>
-              {uploadSummary.pageSummary && (
-                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
-                  Pages scanned: {uploadSummary.pageSummary}
-                </div>
+              {hasFile && (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={clearUploadedFiles}>
+                  <X size={13} /> Clear File
+                </button>
               )}
-              {uploadSummary.detected?.accountName && (
-                <div style={{ fontSize: 11.5, color: '#818cf8', marginTop: 2 }}>
-                  Auto-detected from PDF: <strong>{uploadSummary.detected.accountName}</strong>
-                  {uploadSummary.detected.balance != null
-                    ? ` · Balance $${uploadSummary.detected.balance.toLocaleString()}`
-                    : ''}
+            </div>
+
+            <label
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                padding: '18px 14px',
+                minHeight: 74,
+                borderRadius: 10,
+                background: 'rgba(99, 102, 241, 0.08)',
+                border: '1px dashed rgba(129, 140, 248, 0.5)',
+                cursor: pdfReading ? 'wait' : 'pointer',
+                textAlign: 'center',
+              }}
+            >
+              <input
+                type="file"
+                accept=".pdf,.csv,.ofx,.qfx,.txt,application/pdf"
+                multiple
+                disabled={pdfReading}
+                onChange={handleStatementFile}
+                style={{ display: 'none' }}
+              />
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 14, color: '#c7d2fe' }}>
+                <Upload size={17} />
+                {pdfReading
+                  ? 'Reading all pages privately on your device...'
+                  : hasFile
+                    ? 'Add or Replace Statement Files'
+                    : 'Tap to Choose PDF or CSV Statement'}
+              </span>
+              <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                Reads multi-page PDFs &amp; CSVs on your phone — nothing is uploaded to any server
+              </span>
+            </label>
+
+            {uploadSummary && (
+              <div style={{ marginTop: 10, fontSize: 12.5, lineHeight: 1.5 }}>
+                <div style={{ color: '#34d399', fontWeight: 600 }}>
+                  <CheckCircle2 size={13} style={{ verticalAlign: '-2px', marginRight: 5 }} />
+                  Ready to import {uploadSummary.txCount} transaction(s) from {uploadSummary.fileCount} file(s)!
+                </div>
+                {uploadSummary.pageSummary && (
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                    Pages scanned: {uploadSummary.pageSummary}
+                  </div>
+                )}
+                {uploadSummary.detected?.accountName && (
+                  <div style={{ fontSize: 11.5, color: '#818cf8', marginTop: 2 }}>
+                    Auto-detected from PDF: <strong>{uploadSummary.detected.accountName}</strong>
+                    {uploadSummary.detected.balance != null
+                      ? ` · Balance $${uploadSummary.detected.balance.toLocaleString()}`
+                      : ''}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div style={{ marginTop: 10 }}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ fontSize: 11.5 }}
+                onClick={() => setShowAdvancedImport((v) => !v)}
+              >
+                {showAdvancedImport ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                Advanced Import Options
+              </button>
+
+              {showAdvancedImport && (
+                <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)' }}>
+                    <input
+                      type="checkbox"
+                      checked={invertSign}
+                      onChange={(e) => setInvertSign(e.target.checked)}
+                    />
+                    Negative numbers are purchases (standard for most bank CSVs)
+                  </label>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ alignSelf: 'flex-start', fontSize: 11.5 }}
+                    onClick={() => setShowRawPreview((v) => !v)}
+                  >
+                    {showRawPreview ? 'Hide Raw Rows' : hasFile ? 'Preview / Edit Extracted Rows' : 'Or Paste Raw CSV Text'}
+                  </button>
+                  {showRawPreview && (
+                    <textarea
+                      className="textarea"
+                      rows={4}
+                      placeholder="Paste CSV rows (Date,Description,Amount) or inspect rows extracted from your PDF..."
+                      value={stmtContent}
+                      onChange={(e) => setStmtContent(e.target.value)}
+                    />
+                  )}
                 </div>
               )}
             </div>
-          )}
-
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', marginTop: 10 }}>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              style={{ padding: '2px 6px', fontSize: 11.5 }}
-              onClick={() => setShowRawPreview((v) => !v)}
-            >
-              {showRawPreview ? 'Hide' : hasFile ? 'Preview / Edit Extracted Rows' : 'Or Paste Raw CSV Text'}
-            </button>
-            {hasFile && (
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--text-muted)' }}>
-                <input
-                  type="checkbox"
-                  checked={invertSign}
-                  onChange={(e) => setInvertSign(e.target.checked)}
-                />
-                Negative numbers are purchases
-              </label>
-            )}
           </div>
-
-          {showRawPreview && (
-            <textarea
-              className="textarea"
-              rows={4}
-              style={{ marginTop: 8 }}
-              placeholder="Paste CSV rows (Date,Description,Amount) or inspect rows extracted from your PDF..."
-              value={stmtContent}
-              onChange={(e) => setStmtContent(e.target.value)}
-            />
-          )}
-        </div>
+        )}
 
         {/* STEP 3: Pick Existing Account OR Create New Account RIGHT HERE! */}
         <div style={{ marginBottom: 16 }}>
           <div style={{ fontSize: 12.5, fontWeight: 700, color: '#818cf8', marginBottom: 6 }}>
-            Step 3 — Save Into Which Account? (Create New or Pick Existing)
+            {entryMode === 'manual'
+              ? 'Step 2 — Account Details'
+              : 'Step 3 — Save Into Which Account? (Create New or Pick Existing)'}
           </div>
 
-          <div className="field" style={{ maxWidth: 420, marginBottom: isCreatingNew ? 12 : 0 }}>
-            <select
-              className="select"
-              value={isCreatingNew ? '__new__' : targetAccountId}
-              onChange={(e) => setTargetAccountId(e.target.value)}
-            >
-              <option value="__new__">+ Create New Account (Right Here)</option>
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name} {a.mask ? `(••${a.mask})` : ''} — ${a.balance.toLocaleString()}
-                </option>
-              ))}
-            </select>
-          </div>
+          {entryMode === 'statement' && (
+            <div className="field" style={{ maxWidth: 420, marginBottom: isCreatingNew ? 12 : 0 }}>
+              <select
+                className="select"
+                value={isCreatingNew ? '__new__' : targetAccountId}
+                onChange={(e) => setTargetAccountId(e.target.value)}
+              >
+                <option value="__new__">+ Create New Account (Right Here)</option>
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} {a.mask ? `(••${a.mask})` : ''} — ${a.balance.toLocaleString()}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {isCreatingNew && (
             <div
@@ -1509,6 +1564,38 @@ export const ConnectView: React.FC<Props> = ({ accounts, onDataChanged, onNaviga
             )}
           </div>
         )}
+      </div>
+
+      {/* Discreet Sample Data & Reset Footer */}
+      <div
+        className="card"
+        style={{
+          marginTop: 14,
+          padding: '12px 16px',
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+        }}
+      >
+        <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+          Want to try sample numbers or clear your vault? (Auto-backup checkpoint is saved first.)
+        </span>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          <button type="button" className="btn btn-sm" disabled={busy} onClick={handleDemoReset}>
+            <Sparkles size={13} /> Load Sample Data
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            style={{ color: '#fda4af' }}
+            disabled={busy}
+            onClick={() => setShowClearModal(true)}
+          >
+            <Trash2 size={13} /> Clear Data
+          </button>
+        </div>
       </div>
 
       {/* Clear Sample / Start Fresh Modal */}

@@ -11,6 +11,8 @@ import {
   Info,
   ChevronDown,
   ChevronUp,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { api, setCsrfToken } from '../api';
 import type { AuthStatus } from '../types';
@@ -36,18 +38,51 @@ function getLocalPasskey(username: string): StoredPasskey | null {
   }
 }
 
+function slugifyVaultName(name: string, existing: Array<{ username: string }>): string {
+  const base =
+    name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 20) || 'my_vault';
+  const padded = base.length >= 3 ? base : `${base}_vault`;
+  const taken = new Set(existing.map((v) => v.username.toLowerCase()));
+  if (!taken.has(padded)) return padded;
+  for (let i = 2; i < 100; i++) {
+    const candidate = `${padded.slice(0, 18)}_${i}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return `${padded}_${Date.now().toString(36).slice(-4)}`;
+}
+
 export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
+  const preferredVault = (() => {
+    try {
+      const saved = sessionStorage.getItem('lm_preferred_vault');
+      if (saved && status.vaults?.some((v) => v.username === saved)) {
+        sessionStorage.removeItem('lm_preferred_vault');
+        return saved;
+      }
+    } catch {
+      // ignore storage access issues
+    }
+    return status.vaults?.[0]?.username || '';
+  })();
+  const initialVaultObj = status.vaults?.find((v) => v.username === preferredVault) || status.vaults?.[0];
+
   const [mode, setMode] = useState<'unlock' | 'create'>(
     status.initialized ? 'unlock' : 'create'
   );
-  const [username, setUsername] = useState(status.vaults?.[0]?.username || '');
+  const [username, setUsername] = useState(preferredVault);
   const [displayName, setDisplayName] = useState('');
-  const [createKeyType, setCreateKeyType] = useState<'passphrase' | 'passcode'>('passphrase');
+  const [createKeyType, setCreateKeyType] = useState<'passphrase' | 'passcode'>('passcode');
   const [passphrase, setPassphrase] = useState('');
   const [confirm, setConfirm] = useState('');
   const [optionalPin, setOptionalPin] = useState('');
+  const [showSecret, setShowSecret] = useState(false);
   const [unlockMethod, setUnlockMethod] = useState<'passphrase' | 'passcode'>(
-    status.vaults?.[0]?.hasPasscode ? 'passcode' : 'passphrase'
+    initialVaultObj?.hasPasscode ? 'passcode' : 'passphrase'
   );
   const [unlockPin, setUnlockPin] = useState('');
   const [inviteCode, setInviteCode] = useState('');
@@ -108,8 +143,8 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
     e.preventDefault();
     setError(null);
     if (isCreate) {
-      if (username.trim().length < 3) {
-        setError('Username must be at least 3 characters (letters, numbers, _ or -).');
+      if (displayName.trim().length < 2) {
+        setError('Please enter your name (at least 2 letters).');
         return;
       }
       if (createKeyType === 'passcode') {
@@ -123,11 +158,11 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
         }
       } else {
         if (passphrase.length < 8) {
-          setError('Passphrase must be at least 8 characters.');
+          setError('Password must be at least 8 characters.');
           return;
         }
         if (passphrase !== confirm) {
-          setError('Passphrases do not match.');
+          setError('Passwords do not match.');
           return;
         }
         if (optionalPin.trim() && !/^\d{4,6}$/.test(optionalPin.trim())) {
@@ -139,11 +174,12 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
     setLoading(true);
     try {
       if (isCreate) {
+        const autoUsername = slugifyVaultName(displayName, status.vaults || []);
         const res = await api<{ csrfToken: string }>('/auth/setup', {
           method: 'POST',
           body: JSON.stringify({
-            username: username.trim(),
-            displayName: displayName.trim() || username.trim(),
+            username: autoUsername,
+            displayName: displayName.trim(),
             passphrase: createKeyType === 'passcode' ? passphrase.trim() : passphrase,
             passcode: createKeyType === 'passcode' ? passphrase.trim() : optionalPin.trim() || undefined,
             usePasscodeOnly: createKeyType === 'passcode',
@@ -185,7 +221,7 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
               Liquid Money
             </div>
             <div style={{ fontSize: 12.5, color: '#10b981' }}>
-              Because money is constantly flowing · Individual or Multi-User
+              Private personal finance · 100% on your device
             </div>
           </div>
         </div>
@@ -209,11 +245,13 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
               className={isCreate ? 'active' : ''}
               onClick={() => {
                 setMode('create');
-                setUsername('');
+                setDisplayName('');
+                setPassphrase('');
+                setConfirm('');
                 setError(null);
               }}
             >
-              New Private Vault
+              Add Another Person
             </button>
           </div>
         )}
@@ -223,8 +261,12 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
         </h2>
         <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 18 }}>
           {isCreate
-            ? 'Your finances stay 100% private and encrypted on this device. Pick a name and passphrase to begin.'
-            : 'Enter your passphrase (or use Face ID / Touch ID) to open your private finances.'}
+            ? createKeyType === 'passcode'
+              ? 'Everything stays private and locked on your phone. Pick your name and a quick 4–6 digit passcode to get started.'
+              : 'Everything stays private and locked on your phone. Pick your name and a password (8+ chars) to get started.'
+            : effectiveUnlockMethod === 'passcode'
+              ? 'Enter your 4–6 digit passcode (or use Face ID / Touch ID) to open your finances.'
+              : 'Enter your password (or use Face ID / Touch ID) to open your finances.'}
         </p>
 
         {error && <div className="alert-banner alert-error">{error}</div>}
@@ -232,7 +274,7 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
           {!isCreate && status.vaults.length > 0 ? (
             <div className="field">
-              <label htmlFor="vault-user">Vault Profile</label>
+              <label htmlFor="vault-user">Who is unlocking?</label>
               <select
                 id="vault-user"
                 className="select"
@@ -247,34 +289,23 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
               >
                 {status.vaults.map((v) => (
                   <option key={v.username} value={v.username}>
-                    {v.displayName} (@{v.username})
+                    {v.displayName}
                   </option>
                 ))}
               </select>
             </div>
           ) : (
-            <div className="form-grid">
-              <div className="field">
-                <label htmlFor="vault-new-user">Vault Username</label>
-                <input
-                  id="vault-new-user"
-                  className="input"
-                  placeholder="e.g., patrick"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="vault-display">Display Name</label>
-                <input
-                  id="vault-display"
-                  className="input"
-                  placeholder="e.g., Patrick"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                />
-              </div>
+            <div className="field">
+              <label htmlFor="vault-display">Your Name</label>
+              <input
+                id="vault-display"
+                className="input"
+                placeholder="e.g., Sarah, Patrick, or Our Household"
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                autoFocus
+                required
+              />
             </div>
           )}
 
@@ -307,21 +338,8 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
 
           {isCreate && (
             <div className="field">
-              <label>Lock Method</label>
+              <label>How do you want to lock it?</label>
               <div className="segmented" style={{ width: '100%' }}>
-                <button
-                  type="button"
-                  style={{ flex: 1 }}
-                  className={createKeyType === 'passphrase' ? 'active' : ''}
-                  onClick={() => {
-                    setCreateKeyType('passphrase');
-                    setPassphrase('');
-                    setConfirm('');
-                    setError(null);
-                  }}
-                >
-                  Passphrase (8+ chars)
-                </button>
                 <button
                   type="button"
                   style={{ flex: 1 }}
@@ -335,6 +353,19 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
                   }}
                 >
                   Passcode (4–6 digits)
+                </button>
+                <button
+                  type="button"
+                  style={{ flex: 1 }}
+                  className={createKeyType === 'passphrase' ? 'active' : ''}
+                  onClick={() => {
+                    setCreateKeyType('passphrase');
+                    setPassphrase('');
+                    setConfirm('');
+                    setError(null);
+                  }}
+                >
+                  Password (8+ chars)
                 </button>
               </div>
             </div>
@@ -362,17 +393,27 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
                   setError(null);
                 }}
               >
-                Master Passphrase
+                Password
               </button>
             </div>
           )}
 
           {!isCreate && effectiveUnlockMethod === 'passcode' ? (
             <div className="field">
-              <label htmlFor="vault-pin">Quick Passcode (4–6 digits)</label>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <label htmlFor="vault-pin">Passcode (4–6 digits)</label>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ minHeight: 28, padding: '2px 8px', fontSize: 11.5 }}
+                  onClick={() => setShowSecret((s) => !s)}
+                >
+                  {showSecret ? <EyeOff size={13} /> : <Eye size={13} />} {showSecret ? 'Hide' : 'Show'}
+                </button>
+              </div>
               <input
                 id="vault-pin"
-                type="password"
+                type={showSecret ? 'text' : 'password'}
                 inputMode="numeric"
                 pattern="[0-9]*"
                 maxLength={6}
@@ -387,12 +428,22 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
             </div>
           ) : (
             <div className="field">
-              <label htmlFor="vault-pass">
-                {isCreate && createKeyType === 'passcode' ? 'Passcode (4–6 digits)' : 'Master Passphrase'}
-              </label>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <label htmlFor="vault-pass">
+                  {isCreate && createKeyType === 'passcode' ? 'Passcode (4–6 digits)' : 'Password'}
+                </label>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ minHeight: 28, padding: '2px 8px', fontSize: 11.5 }}
+                  onClick={() => setShowSecret((s) => !s)}
+                >
+                  {showSecret ? <EyeOff size={13} /> : <Eye size={13} />} {showSecret ? 'Hide' : 'Show'}
+                </button>
+              </div>
               <input
                 id="vault-pass"
-                type="password"
+                type={showSecret ? 'text' : 'password'}
                 inputMode={isCreate && createKeyType === 'passcode' ? 'numeric' : undefined}
                 pattern={isCreate && createKeyType === 'passcode' ? '[0-9]*' : undefined}
                 maxLength={isCreate && createKeyType === 'passcode' ? 6 : undefined}
@@ -407,7 +458,7 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
                     ? createKeyType === 'passcode'
                       ? '4 to 6 digits (e.g. 2468)'
                       : 'At least 8 characters'
-                    : 'Enter master passphrase'
+                    : 'Enter your password'
                 }
                 value={passphrase}
                 onChange={(e) =>
@@ -444,11 +495,11 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
             <>
               <div className="field">
                 <label htmlFor="vault-confirm">
-                  {createKeyType === 'passcode' ? 'Confirm Passcode' : 'Confirm Passphrase'}
+                  {createKeyType === 'passcode' ? 'Confirm Passcode' : 'Confirm Password'}
                 </label>
                 <input
                   id="vault-confirm"
-                  type="password"
+                  type={showSecret ? 'text' : 'password'}
                   inputMode={createKeyType === 'passcode' ? 'numeric' : undefined}
                   pattern={createKeyType === 'passcode' ? '[0-9]*' : undefined}
                   maxLength={createKeyType === 'passcode' ? 6 : undefined}
@@ -458,7 +509,7 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
                       ? { letterSpacing: '0.35em', fontSize: 18, textAlign: 'center' }
                       : undefined
                   }
-                  placeholder={createKeyType === 'passcode' ? 'Repeat 4–6 digit passcode' : 'Repeat passphrase'}
+                  placeholder={createKeyType === 'passcode' ? 'Repeat 4–6 digit passcode' : 'Repeat password'}
                   value={confirm}
                   onChange={(e) =>
                     setConfirm(
@@ -543,16 +594,16 @@ export const LockScreen: React.FC<Props> = ({ status, onAuthenticated }) => {
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <CheckCircle2 size={13} color="#10b981" /> {status.security.cipher}
+            <CheckCircle2 size={13} color="#10b981" /> Private on your phone
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <CheckCircle2 size={13} color="#10b981" /> Per-User Isolated DB
+            <CheckCircle2 size={13} color="#10b981" /> No ads or tracking
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <CheckCircle2 size={13} color="#10b981" /> iOS + Android PWA
+            <CheckCircle2 size={13} color="#10b981" /> Works offline
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <KeyRound size={13} color="#10b981" /> Zero Cloud Telemetry
+            <KeyRound size={13} color="#10b981" /> PIN &amp; Face ID ready
           </div>
         </div>
 

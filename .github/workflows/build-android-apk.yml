@@ -46,23 +46,22 @@ jobs:
 
       - name: Scaffold Capacitor Android project from dist-static
         run: |
-          npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/filesystem@7 @capacitor/share@7
           npx cap add android
           npx cap sync android
 
-      - name: Generate crisp Liquid Money Android launcher icons from icon.svg
+      - name: Generate crisp Liquid Money Android launcher icons from PNG assets
         run: |
-          sudo apt-get update -y && sudo apt-get install -y librsvg2-bin
+          sudo apt-get update -y && sudo apt-get install -y imagemagick
           for spec in "mdpi:48" "hdpi:72" "xhdpi:96" "xxhdpi:144" "xxxhdpi:192"; do
             DPI="${spec%%:*}"
             SIZE="${spec##*:}"
             DIR="android/app/src/main/res/mipmap-${DPI}"
             mkdir -p "$DIR"
-            rsvg-convert -w "$SIZE" -h "$SIZE" client/public/icon.svg -o "$DIR/ic_launcher.png"
-            cp "$DIR/ic_launcher.png" "$DIR/ic_launcher_round.png"
-            cp "$DIR/ic_launcher.png" "$DIR/ic_launcher_foreground.png"
+            convert client/public/icon-512.png -resize "${SIZE}x${SIZE}" "$DIR/ic_launcher.png"
+            convert client/public/icon-512.png -resize "${SIZE}x${SIZE}" "$DIR/ic_launcher_round.png"
+            convert client/public/icon-maskable-512.png -resize "${SIZE}x${SIZE}" "$DIR/ic_launcher_foreground.png"
           done
-          # Set dark navy adaptive icon background to match Liquid Money branding
           cat > android/app/src/main/res/values/ic_launcher_background.xml << 'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
@@ -99,23 +98,24 @@ jobs:
           BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
           echo "Using build-tools: $BUILD_TOOLS_DIR"
 
-          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
-            echo "$ANDROID_KEYSTORE_B64" | base64 --decode > release.keystore
-            "$BUILD_TOOLS_DIR/zipalign" -v -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
-            "$BUILD_TOOLS_DIR/apksigner" sign \
-              --ks release.keystore \
-              --ks-key-alias "$ANDROID_KEY_ALIAS" \
-              --ks-pass "pass:$ANDROID_KEYSTORE_PASSWORD" \
-              --key-pass "pass:$ANDROID_KEY_PASSWORD" \
-              --out "$SIGNED_APK" \
-              "$ALIGNED_APK"
-            "$BUILD_TOOLS_DIR/apksigner" verify --verbose "$SIGNED_APK"
-            rm -f release.keystore
-          else
-            echo "Warning: No signing secret configured; falling back to debug APK"
-            ./gradlew assembleDebug
-            cp app/build/outputs/apk/debug/app-debug.apk "$SIGNED_APK"
+          if [ -z "$ANDROID_KEYSTORE_B64" ]; then
+            echo "ERROR: ANDROID_KEYSTORE_B64 secret is missing. Refusing to publish an unsigned/debug APK that would break in-place upgrades!"
+            exit 1
           fi
+          echo "$ANDROID_KEYSTORE_B64" | base64 --decode > release.keystore
+          "$BUILD_TOOLS_DIR/zipalign" -v -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --ks release.keystore \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass "pass:$ANDROID_KEYSTORE_PASSWORD" \
+            --key-pass "pass:$ANDROID_KEY_PASSWORD" \
+            --out "$SIGNED_APK" \
+            "$ALIGNED_APK"
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose "$SIGNED_APK"
+          rm -f release.keystore
 
           cp "$SIGNED_APK" ../liquid-money-latest.apk
           ls -lh "$SIGNED_APK" ../liquid-money-latest.apk

@@ -1,10 +1,13 @@
 import {
   changeBrowserPassphrase,
   decryptJsonWithActiveKey,
+  decryptPortableBackup,
   deleteBrowserPasskey,
   encryptJsonWithActiveKey,
+  encryptPortableBackupWithActiveKey,
   getActiveSession,
   getBrowserAuthStatus,
+  getBrowserStorageHealth,
   getDb,
   getMeta,
   hasBrowserPasscode,
@@ -13,6 +16,8 @@ import {
   persistActiveVault,
   registerBrowserPasskey,
   removeBrowserPasscode,
+  restoreBrowserCheckpoint,
+  saveBrowserCheckpoint,
   setBrowserAutoLockMinutes,
   setBrowserPasscode,
   setMeta,
@@ -245,11 +250,14 @@ export async function generateBrowserTaxCsv(tagFilter?: string): Promise<string>
 
 export async function generateBrowserEncryptedBackupString(): Promise<string> {
   const payload = buildEncryptedBackupPayload();
-  const envelope = await encryptJsonWithActiveKey(payload);
+  const { envelope, saltB64, iterations } = await encryptPortableBackupWithActiveKey(payload);
   return JSON.stringify(
     {
-      format: 'liquid-money-encrypted-backup-v1',
+      format: 'liquid-money-encrypted-backup-v2',
       cipher: 'AES-256-GCM',
+      kdf: 'PBKDF2-SHA256',
+      iterations,
+      saltB64,
       exportedAt: new Date().toISOString(),
       envelope,
     },
@@ -340,6 +348,7 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
     const secrets = db.prepare('SELECT id, provider, label, created_at, updated_at FROM vault_secrets').all();
     const passkeys = db.prepare('SELECT id, label, credential_id, created_at FROM passkeys').all();
     const hasPasscode = await hasBrowserPasscode();
+    const storageHealth = await getBrowserStorageHealth();
     return {
       ...st.security,
       currentUser: st.currentUser,
@@ -348,10 +357,17 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
       autoSnapshotMonthly: getMeta('auto_snapshot_monthly') !== 'false',
       lastAutoSync: getMeta('last_auto_sync') || null,
       hasPasscode,
+      storageHealth,
       secrets,
       passkeys,
       recentAudit,
     } as T;
+  }
+
+  if (method === 'POST' && pathname.startsWith('/security/checkpoints/') && pathname.endsWith('/restore')) {
+    const id = decodeURIComponent(pathname.slice('/security/checkpoints/'.length, -'/restore'.length));
+    const res = await restoreBrowserCheckpoint(id);
+    return { ok: true, ...res } as T;
   }
 
   if (method === 'POST' && pathname === '/security/passcode') {
@@ -416,13 +432,24 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
     return JSON.parse(str) as T;
   }
 
+  if (method === 'POST' && pathname === '/security/mark-backup') {
+    setMeta('last_backup_at', new Date().toISOString());
+    return finalize({ ok: true }) as Promise<T>;
+  }
+
   if (method === 'POST' && pathname === '/security/restore-encrypted') {
+    await saveBrowserCheckpoint('Before encrypted backup restore');
     const rawCandidate =
       typeof body.backup === 'string'
-        ? (JSON.parse(body.backup) as { envelope?: string })
-        : ((body.backup || body) as { envelope?: string });
+        ? (JSON.parse(body.backup) as { envelope?: string; saltB64?: string })
+        : ((body.backup || body) as { envelope?: string; saltB64?: string });
     if (!rawCandidate.envelope) throw new Error('Invalid encrypted backup file.');
-    const restored = await decryptJsonWithActiveKey<Record<string, Array<Record<string, unknown>>>>(rawCandidate.envelope);
+    const backupPassphrase = body.backupPassphrase ? String(body.backupPassphrase) : undefined;
+    const restored = await decryptPortableBackup<Record<string, Array<Record<string, unknown>>>>(
+      rawCandidate.envelope,
+      rawCandidate.saltB64,
+      backupPassphrase
+    );
     const now = new Date().toISOString();
     db.exec('BEGIN');
     try {
@@ -2006,6 +2033,7 @@ export async function localApiDispatch<T>(rawPath: string, options: RequestInit 
     return finalize({ ok: true, ...seedDemoData(true) }) as Promise<T>;
   }
   if (method === 'POST' && pathname === '/connectors/demo/clear') {
+    await saveBrowserCheckpoint('Before clearing vault data');
     const mode = body.mode === 'all' ? 'all' : 'demo_only';
     db.exec('BEGIN');
     try {

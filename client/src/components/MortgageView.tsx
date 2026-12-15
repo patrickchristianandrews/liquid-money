@@ -498,11 +498,11 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
               }
             >
               <div className="kpi-label">Remaining Balance</div>
-              <div className="kpi-value" style={{ color: 'var(--red)' }}>{fmtMoney(active.balance)}</div>
+              <div className="kpi-value mono" style={{ color: 'var(--red)' }}>{fmtMoney(active.balance)}</div>
               <div className="kpi-sub">
                 {active.homeValue > 0
                   ? `Equity: ${fmtMoney(active.homeEquity)} (${active.equityPct}%)`
-                  : `${active.interestRate}% APR · tap details`}
+                  : `${active.interestRate}% APR`}
               </div>
             </div>
 
@@ -527,7 +527,7 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
               }
             >
               <div className="kpi-label">Total Monthly Payment</div>
-              <div className="kpi-value">{fmtMoney(active.totalMonthlyPayment)}<span style={{ fontSize: 13, fontWeight: 400 }}>/mo</span></div>
+              <div className="kpi-value mono">{fmtMoney(active.totalMonthlyPayment)}<span style={{ fontSize: 13, fontWeight: 400 }}>/mo</span></div>
               <div className="kpi-sub">Loan (P&amp;I) {fmtMoney(active.monthlyPI)} + Escrow {fmtMoney(active.monthlyEscrowTotal)}</div>
             </div>
 
@@ -550,7 +550,7 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
               }
             >
               <div className="kpi-label">This Month: Equity vs. Interest</div>
-              <div className="kpi-value" style={{ fontSize: 19 }}>
+              <div className="kpi-value mono" style={{ fontSize: 19 }}>
                 <span style={{ color: 'var(--green)' }}>{fmtMoney(active.breakdownThisMonth.principal)}</span>
                 <span className="muted" style={{ fontSize: 13 }}> / </span>
                 <span style={{ color: 'var(--red)' }}>{fmtMoney(active.breakdownThisMonth.interest)}</span>
@@ -581,7 +581,7 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
               }
             >
               <div className="kpi-label">Estimated Payoff Date</div>
-              <div className="kpi-value" style={{ color: 'var(--cyan)', fontSize: 21 }}>
+              <div className="kpi-value mono" style={{ color: 'var(--cyan)', fontSize: 21 }}>
                 {formatPayoffYm(active.accelerated.payoffDate)}
               </div>
               <div className="kpi-sub">
@@ -677,13 +677,12 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
             </div>
 
             {/* Quick preset chips */}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
               {[100, 250, 500, 1000].map((amt) => (
                 <button
                   key={amt}
                   type="button"
-                  className={`btn ${Number(calcExtraMonthly) === amt ? 'btn-primary' : 'btn-secondary'}`}
-                  style={{ padding: '4px 10px', fontSize: 12 }}
+                  className={`btn btn-sm ${Number(calcExtraMonthly) === amt ? 'btn-primary' : 'btn-secondary'}`}
                   onClick={() => setCalcExtraMonthly(String(amt))}
                 >
                   +${amt}/mo
@@ -691,8 +690,7 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
               ))}
               <button
                 type="button"
-                className="btn btn-secondary"
-                style={{ padding: '4px 10px', fontSize: 12 }}
+                className="btn btn-secondary btn-sm"
                 onClick={() => {
                   setCalcExtraMonthly('0');
                   setCalcExtraAnnual(String(Math.round(active.monthlyPI)));
@@ -702,8 +700,7 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
               </button>
               <button
                 type="button"
-                className="btn btn-secondary"
-                style={{ padding: '4px 10px', fontSize: 12 }}
+                className="btn btn-secondary btn-sm"
                 onClick={() => {
                   setCalcExtraMonthly('0');
                   setCalcExtraAnnual('0');
@@ -820,7 +817,7 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
                             stroke="rgba(148,163,184,0.14)"
                             strokeDasharray="3 3"
                           />
-                          <text x="54" y={155 - frac * 124} textAnchor="end" fontSize="14" fill="var(--text-muted)">
+                          <text x="54" y={155 - frac * 124} textAnchor="end" fontSize="17" fill="var(--text-muted)">
                             ${Math.round((maxCurveBal * frac) / 1000)}k
                           </text>
                         </g>
@@ -852,19 +849,19 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
                           })
                           .join(' ')}
                       />
-                      <text x="60" y="176" fontSize="14" fill="var(--text-muted)">Today</text>
+                      <text x="60" y="176" fontSize="17" fill="var(--text-muted)">Today</text>
                       {activeSim.monthsSaved > 0 && activeSim.accelerated.monthsToPayoff / maxCurveMonths < 0.8 && (
                         <text
                           x={60 + (activeSim.accelerated.monthsToPayoff / maxCurveMonths) * 565}
                           y="176"
                           textAnchor="middle"
-                          fontSize="14"
+                          fontSize="17"
                           fill="#10b981"
                         >
                           {formatPayoffYm(activeSim.accelerated.payoffDate)}
                         </text>
                       )}
-                      <text x="625" y="176" textAnchor="end" fontSize="14" fill="var(--text-muted)">
+                      <text x="625" y="176" textAnchor="end" fontSize="17" fill="var(--text-muted)">
                         {formatPayoffYm(activeSim.baseline.payoffDate)}
                       </text>
                     </svg>
@@ -904,19 +901,17 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
                     )
                   </p>
                 </div>
-                <div style={{ display: 'flex', gap: 6 }}>
+                <div style={{ display: 'flex', gap: 8 }}>
                   <button
                     type="button"
-                    className={`btn ${scheduleMode === 'monthly' ? 'btn-primary' : 'btn-secondary'}`}
-                    style={{ padding: '5px 10px', fontSize: 12 }}
+                    className={`btn btn-sm ${scheduleMode === 'monthly' ? 'btn-primary' : 'btn-secondary'}`}
                     onClick={() => setScheduleMode('monthly')}
                   >
                     Next 24 Months
                   </button>
                   <button
                     type="button"
-                    className={`btn ${scheduleMode === 'annual' ? 'btn-primary' : 'btn-secondary'}`}
-                    style={{ padding: '5px 10px', fontSize: 12 }}
+                    className={`btn btn-sm ${scheduleMode === 'annual' ? 'btn-primary' : 'btn-secondary'}`}
                     onClick={() => setScheduleMode('annual')}
                   >
                     Year-by-Year
@@ -1001,7 +996,7 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
           <div className="modal" style={{ maxWidth: 560, maxHeight: '90vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
               <h3 style={{ margin: 0 }}>{editingId ? 'Edit Mortgage' : 'Add Mortgage'}</h3>
-              <button type="button" className="btn btn-secondary" style={{ padding: 6 }} onClick={() => setShowForm(false)}>
+              <button type="button" className="btn btn-secondary btn-sm" style={{ minWidth: 40, minHeight: 40, justifyContent: 'center' }} onClick={() => setShowForm(false)}>
                 <X size={16} />
               </button>
             </div>
@@ -1253,7 +1248,7 @@ export const MortgageView: React.FC<{ onDataChanged?: () => void }> = ({ onDataC
                 <h3 style={{ margin: 0 }}>{popup.title}</h3>
                 {popup.subtitle && <p className="muted" style={{ margin: '3px 0 0', fontSize: 12 }}>{popup.subtitle}</p>}
               </div>
-              <button type="button" className="btn btn-secondary" style={{ padding: 6 }} onClick={() => setPopup(null)}>
+              <button type="button" className="btn btn-secondary btn-sm" style={{ minWidth: 40, minHeight: 40, justifyContent: 'center' }} onClick={() => setPopup(null)}>
                 <X size={16} />
               </button>
             </div>
